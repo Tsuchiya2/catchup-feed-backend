@@ -13,9 +13,6 @@ import (
 // に混ぜる wav はフォーマットが一致していなければならず、その format は設定
 // 値ではなく実際のエンジン出力から導く).
 //
-// It is called once per run and the result is shared by the public and the
-// private episode — same temp dir, same wavs, no second decode.
-//
 // Every failure (ffmpeg 不在・mp3 破損・フォーマット不一致) returns nil with a
 // warning instead of an error: ジングルは番組の装飾であり、その欠落は放送を
 // 止める理由にならない (§8 縮退許容). *tts.Jingles is nil-safe on both Wrap

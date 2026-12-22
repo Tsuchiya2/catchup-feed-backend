@@ -9,8 +9,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"catchup-feed/internal/learning"
 )
 
 // 2026-09-25 の -dry-run で gpt-oss (openai/gpt-oss-120b) が実際に出した逸脱。
@@ -305,50 +303,6 @@ func TestSanitizeSegmentScript_Logs(t *testing.T) {
 	})
 }
 
-// TestBuildQuizCorner_Sanitizes pins that the §7.2 復習コーナー goes through the
-// sanitizer too — 出題文は当時のクラウドモデルが書いた文字列がそのまま DB に
-// 残っている。定型句(出題番号・解答)は削除対象にならないこと、そして TTS が
-// 読む文字列 (QuizRead) と segments に残る文字列 (Segments) が一致することを
-// 同時に固定する。
-//
-// 【注意】この設問は**2文**なので削除が効く。1文の設問では効かない(支配的な
-// 実ケースはむしろそちら) — その限界は
-// TestBuildQuizCorner_SingleSentenceLimitation が明示的に固定している。
-func TestBuildQuizCorner_Sanitizes(t *testing.T) {
-	articleID := int64(77)
-	items := []learning.Item{{
-		ID: 101, Kind: learning.KindArticle, ArticleID: &articleID,
-		Concept:  "gem の検証",
-		Question: "gem の正当性はどう確認しますか?" + measuredHashSentence,
-		Answer:   "公開されているハッシュと突き合わせます。",
-	}}
-	corner := BuildQuizCorner(context.Background(), items, nil)
-	require.Len(t, corner.Items, 1)
-
-	read := corner.Items[0]
-	assert.NotContains(t, read.Question, "b97027b31e111", "ハッシュを含む文は落ちている")
-	assert.Contains(t, read.Question, "gem の正当性はどう確認しますか?", "設問本体は残る")
-	assert.Equal(t, quizReadQuestion(1, "gem の正当性はどう確認しますか?"), read.Question,
-		"format.go の定型句はサニタイズの後に被さるので無傷")
-
-	segs := corner.Segments(2)
-	require.Len(t, segs, 2) // lead + 1項目
-	assert.Equal(t, read.Question+"\n\n"+read.Answer, segs[1].Script,
-		"音声(QuizRead)と segments の内容が一致する")
-}
-
-// TestBuildWeeklyReview_Sanitizes: 週次振り返りは固定文+concept の組み立て。
-// concept 側に羅列が混じっても固定文は残る。
-func TestBuildWeeklyReview_Sanitizes(t *testing.T) {
-	body, ok := BuildWeeklyReview(context.Background(), learning.WeeklyReview{
-		Concepts: []string{"ハッシュ検証 b97027b31e111"},
-	}, nil)
-	require.True(t, ok)
-	assert.NotContains(t, body, "b97027b31e111")
-	assert.Contains(t, body, weeklyReviewLead)
-	assert.Contains(t, body, weeklyReviewClosing)
-}
-
 // TestSanitizeScript_ThresholdBoundary は N-3: 閾値の境界を**文の単位**で固定
 // する。区切り文字でランが割れるかどうかまで含めた実際の挙動がここに出る
 // (UUID や IPv6 はハイフン・コロンで割れるため、全体は長くても落ちない)。
@@ -459,28 +413,4 @@ func TestFixedPhrasesSurviveSanitizing(t *testing.T) {
 			assert.False(t, rep.changed())
 		})
 	}
-}
-
-// TestBuildQuizCorner_SingleSentenceLimitation は**現在の限界**を明示的に固定
-// する(レビュー指摘 N-1 / N-2)。1文しかない出題文は、羅列を含んでいても
-// §8 の never-empty(文字列単位)が効いて原文のまま残る — そして D-19 の相乗り
-// クイズは1〜2文が普通なので、これが支配的なケースである。
-//
-// このテストは「正しい姿」ではなく「いま出荷している姿」を写したもの。追い PR
-// で (a) QuizDraft の生成時点でのサニタイズ、(b) 項目が空になるならその項目を
-// 当日の出題から外す縮退、を入れた時点で書き換えること。
-func TestBuildQuizCorner_SingleSentenceLimitation(t *testing.T) {
-	articleID := int64(77)
-	items := []learning.Item{{
-		ID: 101, Kind: learning.KindArticle, ArticleID: &articleID,
-		Question: "activesupport‑7.2.4.gem のハッシュ b97027b31e111 は何を示しますか?",
-		Answer:   "gem の正当性です。",
-	}}
-	corner := BuildQuizCorner(context.Background(), items, nil)
-	require.Len(t, corner.Items, 1)
-
-	assert.Contains(t, corner.Items[0].Question, "b97027b31e111",
-		"1文なので削除は効かない(既知の限界、追い PR で対応)")
-	assert.NotContains(t, corner.Items[0].Question, "\u2011",
-		"正規化は1文でも効く")
 }

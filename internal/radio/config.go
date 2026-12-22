@@ -37,24 +37,9 @@ const (
 	// may legitimately need more — override with RADIO_TIMEOUT.
 	defaultRunTimeout = time.Hour
 
-	// defaultLearningURL is the dashboard grading page linked from private
-	// show notes (Phase 3 §7.5: 聴取→採点の唯一の橋).
-	defaultLearningURL = "https://pulse.catchup-feed.com/learning"
-
-	// defaultBookReviewChunks is how many book_chunks one book_review covers
-	// (§7.3: 初期値 2〜3チャンク≒紹介1トピック).
-	defaultBookReviewChunks = 3
-
-	// defaultPrivateEpisodeMaxMinutes caps the private episode length; over it
-	// the book_review is deferred to tomorrow with no cursor advance (§7.1:
-	// 18分を超える場合は book_review を翌日に回す).
-	defaultPrivateEpisodeMaxMinutes = 18
-
 	// defaultOllamaTimeout is the per-request timeout of radio's Ollama
 	// calls, deliberately its own env — NOT the summary chain's
-	// SUMMARIZER_TIMEOUT (D-46 (2)). The precedent is
-	// BOOK_REVIEW_OLLAMA_MODEL: radio's local-model settings are separate
-	// from the hourly crawl's.
+	// SUMMARIZER_TIMEOUT (D-46 (2)).
 	//
 	// SUMMARIZER_TIMEOUT(既定60秒)は Pi の worker が1時間ごとに何十本も
 	// 回す要約に合わせた値で、そこでは「遅い記事は次回に持ち越す」のが
@@ -63,14 +48,13 @@ const (
 	// 2026-09-25 の欠番は台本1本が 60.002秒 で context deadline exceeded
 	// になったもの(D-46)。
 	//
-	// 既定 240秒の根拠: M3 Mac の qwen2.5:7b は D-46 (1) で縮小した
-	// 約2,500文字のプロンプトを、コールドスタート(モデルのロード込み)でも
+	// 既定 240秒の根拠: M3 Mac の qwen2.5:7b は約2,500文字の
+	// プロンプト(D-46 (1) 当時の最長)を、コールドスタート(モデルのロード込み)でも
 	// 数十秒〜2分程度で返す。4分はその倍以上の余裕をとった値。
 	//
 	// **ただし全段 Ollama の日は RADIO_TIMEOUT の側が先に効き得る**(2026-09-25
 	// レビュー指摘)。1ランの LLM 呼び出しは intro + ニュース8本 + アウトロ =
-	// 10回に、D-26 (1) のクイズなし再試行と book_review(gemma4:12b)を足して
-	// 12〜13回あり、最悪 12 × 4分 = 48分。ここに VOICEVOX 合成・ffmpeg・rsync も
+	// 10回あり、最悪 10 × 4分 = 40分。ここに VOICEVOX 合成・ffmpeg・rsync も
 	// 同じ RADIO_TIMEOUT(既定1時間)の中で走るため、**クラウド2段が同時に
 	// 落ちた日は 1時間に収まらず、ランごと打ち切られて欠番になり得る**。
 	// この env を上げるときは RADIO_TIMEOUT も一緒に見直すこと(全段 Ollama を
@@ -79,14 +63,6 @@ const (
 	// (D-46 (2))はこの合計時間を縮めるための仕掛けでもある。
 	defaultOllamaTimeout = 240 * time.Second
 )
-
-// bookReviewEstimate is the assumed book_review length (§7.1: 書籍≒2分) added
-// to the news+quiz duration for the §7.1 length guard. Deliberately a
-// conservative constant, not env: the guard decides BEFORE generating so no
-// Ollama/TTS work is spent on a day that is already too long, and erring
-// toward deferral is the right 縮退 direction (翌日カーソル位置から再開).
-// Revisit if BOOK_REVIEW_CHUNKS is raised well beyond the default.
-const bookReviewEstimate = 3 * time.Minute
 
 // Config holds the radio batch settings.
 type Config struct {
@@ -110,27 +86,8 @@ type Config struct {
 	RsyncPath string
 	// Timeout bounds one whole batch run (RADIO_TIMEOUT).
 	Timeout time.Duration
-	// LearningURL is the grading page linked from private show notes
-	// (RADIO_LEARNING_URL, Phase 3 §7.5).
-	LearningURL string
-	// BookReviewChunks is how many book_chunks one book_review covers
-	// (BOOK_REVIEW_CHUNKS, §7.3).
-	BookReviewChunks int
-	// PrivateEpisodeMax caps the private episode length; over it book_review
-	// is deferred (PRIVATE_EPISODE_MAX_MINUTES as minutes, §7.1).
-	//
-	// The measured length checked against this cap includes the §6-4 jingles
-	// (≒22秒): the cap bounds how long the listener is asked to sit with the
-	// episode, and the jingles are part of the mp3 that plays — the same
-	// reason they are counted into episodes.duration_sec. They are already
-	// decoded and measured by the time the guard runs (see
-	// publishPrivateEpisode), so this costs no estimate; on a run where the
-	// jingles degraded they contribute zero and the guard simply loosens.
-	PrivateEpisodeMax time.Duration
-
-	// OllamaTimeout is the per-request timeout of radio's Ollama calls —
-	// both the script chain's last stage and the book_review generator
-	// (RADIO_OLLAMA_TIMEOUT, D-46 (2)). It deliberately overrides
+	// OllamaTimeout is the per-request timeout of the script chain's Ollama
+	// stage (RADIO_OLLAMA_TIMEOUT, D-46 (2)). It deliberately overrides
 	// SUMMARIZER_TIMEOUT for this binary only: see defaultOllamaTimeout.
 	OllamaTimeout time.Duration
 }
@@ -145,11 +102,6 @@ type Config struct {
 //   - RADIO_RSYNC_DEST: rsync destination; empty = copy locally into RADIO_EPISODES_DIR
 //   - RADIO_RSYNC_PATH: rsync binary (default "rsync")
 //   - RADIO_TIMEOUT: whole-run timeout as a Go duration (default 1h)
-//   - RADIO_LEARNING_URL: dashboard grading page for private show notes
-//     (default https://pulse.catchup-feed.com/learning, Phase 3 §7.5)
-//   - BOOK_REVIEW_CHUNKS: book_chunks per book_review (default 3, §7.3)
-//   - PRIVATE_EPISODE_MAX_MINUTES: private episode length cap for the
-//     book_review guard (default 18, §7.1)
 //   - RADIO_OLLAMA_TIMEOUT: radio の Ollama 呼び出しのタイムアウト、Go
 //     duration (default 240s, D-46 (2))。要約連鎖の SUMMARIZER_TIMEOUT
 //     とは独立
@@ -158,16 +110,12 @@ func LoadConfig(logger *slog.Logger) (Config, error) {
 		logger = slog.Default()
 	}
 	cfg := Config{
-		ShowName:         pkgconfig.GetEnvString("RADIO_SHOW_NAME", defaultShowName),
-		MaxArticles:      pkgconfig.GetEnvInt("RADIO_MAX_ARTICLES", defaultMaxArticles),
-		EpisodesDir:      pkgconfig.GetEnvString("RADIO_EPISODES_DIR", defaultEpisodesDir),
-		RsyncDest:        pkgconfig.GetEnvString("RADIO_RSYNC_DEST", ""),
-		RsyncPath:        pkgconfig.GetEnvString("RADIO_RSYNC_PATH", "rsync"),
-		Timeout:          pkgconfig.GetEnvDuration("RADIO_TIMEOUT", defaultRunTimeout),
-		LearningURL:      pkgconfig.GetEnvString("RADIO_LEARNING_URL", defaultLearningURL),
-		BookReviewChunks: pkgconfig.GetEnvInt("BOOK_REVIEW_CHUNKS", defaultBookReviewChunks),
-		PrivateEpisodeMax: time.Duration(
-			pkgconfig.GetEnvInt("PRIVATE_EPISODE_MAX_MINUTES", defaultPrivateEpisodeMaxMinutes)) * time.Minute,
+		ShowName:      pkgconfig.GetEnvString("RADIO_SHOW_NAME", defaultShowName),
+		MaxArticles:   pkgconfig.GetEnvInt("RADIO_MAX_ARTICLES", defaultMaxArticles),
+		EpisodesDir:   pkgconfig.GetEnvString("RADIO_EPISODES_DIR", defaultEpisodesDir),
+		RsyncDest:     pkgconfig.GetEnvString("RADIO_RSYNC_DEST", ""),
+		RsyncPath:     pkgconfig.GetEnvString("RADIO_RSYNC_PATH", "rsync"),
+		Timeout:       pkgconfig.GetEnvDuration("RADIO_TIMEOUT", defaultRunTimeout),
 		OllamaTimeout: pkgconfig.GetEnvDuration("RADIO_OLLAMA_TIMEOUT", defaultOllamaTimeout),
 	}
 	if cfg.Timeout <= 0 {
@@ -180,18 +128,6 @@ func LoadConfig(logger *slog.Logger) (Config, error) {
 			slog.Int("value", cfg.MaxArticles), slog.Int("default", defaultMaxArticles))
 		cfg.MaxArticles = defaultMaxArticles
 	}
-	if cfg.BookReviewChunks <= 0 {
-		logger.Warn("BOOK_REVIEW_CHUNKS must be positive, using default",
-			slog.Int("value", cfg.BookReviewChunks), slog.Int("default", defaultBookReviewChunks))
-		cfg.BookReviewChunks = defaultBookReviewChunks
-	}
-	if cfg.PrivateEpisodeMax <= 0 {
-		logger.Warn("PRIVATE_EPISODE_MAX_MINUTES must be positive, using default",
-			slog.Duration("value", cfg.PrivateEpisodeMax),
-			slog.Int("default_minutes", defaultPrivateEpisodeMaxMinutes))
-		cfg.PrivateEpisodeMax = defaultPrivateEpisodeMaxMinutes * time.Minute
-	}
-
 	if cfg.OllamaTimeout <= 0 {
 		logger.Warn("RADIO_OLLAMA_TIMEOUT must be positive, using default",
 			slog.Duration("value", cfg.OllamaTimeout), slog.Duration("default", defaultOllamaTimeout))
