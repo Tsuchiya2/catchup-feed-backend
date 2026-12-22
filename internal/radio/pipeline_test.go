@@ -3,6 +3,7 @@ package radio_test
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -94,12 +95,13 @@ type enqueued struct {
 
 type fakeJobs struct {
 	jobs []enqueued
-	err  error
+	// failKind makes Enqueue fail for that job kind only; "" = never.
+	failKind string
 }
 
 func (f *fakeJobs) Enqueue(_ context.Context, kind string, payload json.RawMessage, _ time.Time) (int64, error) {
-	if f.err != nil {
-		return 0, f.err
+	if f.failKind != "" && kind == f.failKind {
+		return 0, errors.New("pg down")
 	}
 	f.jobs = append(f.jobs, enqueued{kind: kind, payload: payload})
 	return int64(len(f.jobs)), nil
@@ -138,11 +140,23 @@ func (f *fakeScript) GenerateEpisode(_ context.Context, _ time.Time, articles []
 // validWav is a syntactically valid PCM wav for the fake synthesizer — the
 // jingle format is derived from real output bytes (§12-5).
 func validWav() []byte {
-	wav, err := tts.SilenceWav(tts.WavFormat{AudioFormat: 1, Channels: 1, SampleRate: 24000, BitsPerSample: 16}, 50*time.Millisecond)
-	if err != nil {
-		panic(err)
-	}
-	return wav
+	const (
+		sampleRate = 24000
+		dataSize   = sampleRate / 20 * 2 // 50ms, mono 16-bit
+	)
+	b := []byte("RIFF")
+	b = binary.LittleEndian.AppendUint32(b, 36+dataSize)
+	b = append(b, "WAVEfmt "...)
+	b = binary.LittleEndian.AppendUint32(b, 16)
+	b = binary.LittleEndian.AppendUint16(b, 1) // PCM
+	b = binary.LittleEndian.AppendUint16(b, 1) // mono
+	b = binary.LittleEndian.AppendUint32(b, sampleRate)
+	b = binary.LittleEndian.AppendUint32(b, sampleRate*2) // byte rate
+	b = binary.LittleEndian.AppendUint16(b, 2)            // block align
+	b = binary.LittleEndian.AppendUint16(b, 16)           // bits per sample
+	b = append(b, "data"...)
+	b = binary.LittleEndian.AppendUint32(b, dataSize)
+	return append(b, make([]byte, dataSize)...)
 }
 
 type fakeTTS struct {
@@ -540,6 +554,36 @@ func TestPipeline_Run_EpisodeInsertFailureEnqueuesNothing(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Empty(t, d.jobs.jobs, "jobs are enqueued only after the episode row exists")
+}
+
+// TestPipeline_Run_JobEnqueueFailure pins that a failed enqueue surfaces as a
+// run error (exit 1 → 管理者への通知) even though the episode row is already
+// committed — a silently missing notify_episode would look like a normal day.
+func TestPipeline_Run_JobEnqueueFailure(t *testing.T) {
+	tests := []struct {
+		failKind  string
+		wantKinds []string // jobs registered before the failure
+	}{
+		{failKind: entity.JobKindRegenerateFeed},
+		{failKind: entity.JobKindNotifyEpisode, wantKinds: []string{entity.JobKindRegenerateFeed}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.failKind, func(t *testing.T) {
+			d := defaultDeps()
+			d.jobs.failKind = tt.failKind
+
+			err := newPipeline(t, d).Run(context.Background(), radio.RunOptions{})
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "enqueue "+tt.failKind)
+			assert.Len(t, d.episodes.created, 1, "ジョブ登録はエピソード確定後")
+			var kinds []string
+			for _, job := range d.jobs.jobs {
+				kinds = append(kinds, job.kind)
+			}
+			assert.Equal(t, tt.wantKinds, kinds)
+		})
+	}
 }
 
 func TestPipeline_Run_DryRun(t *testing.T) {

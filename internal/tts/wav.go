@@ -53,3 +53,44 @@ func WavDuration(wav []byte) (time.Duration, error) {
 	seconds := float64(dataSize) / float64(byteRate)
 	return time.Duration(seconds * float64(time.Second)), nil
 }
+
+// WavFormat is the PCM format of a RIFF/WAVE file, read from its fmt chunk.
+// The embedded jingles are decoded into exactly the format the VOICEVOX engine
+// produced this run (see FFmpeg.DecodeJingles): a sample-rate / channel /
+// bit-depth mismatch breaks the ffmpeg concat (§12-5).
+type WavFormat struct {
+	// AudioFormat is the WAVE format tag; 1 = linear PCM (VOICEVOX output).
+	AudioFormat uint16
+	Channels    int
+	SampleRate  int
+	// BitsPerSample is the sample width (VOICEVOX: 16).
+	BitsPerSample int
+}
+
+// ParseWavFormat extracts the fmt chunk of a RIFF/WAVE file.
+func ParseWavFormat(wav []byte) (WavFormat, error) {
+	if len(wav) < 12 || string(wav[0:4]) != "RIFF" || string(wav[8:12]) != "WAVE" {
+		return WavFormat{}, fmt.Errorf("tts: not a RIFF/WAVE file")
+	}
+	for offset := 12; offset+8 <= len(wav); {
+		id := string(wav[offset : offset+4])
+		size := binary.LittleEndian.Uint32(wav[offset+4 : offset+8])
+		body := offset + 8
+		if id == "fmt " {
+			if size < 16 || body+16 > len(wav) {
+				return WavFormat{}, fmt.Errorf("tts: truncated fmt chunk")
+			}
+			return WavFormat{
+				AudioFormat:   binary.LittleEndian.Uint16(wav[body : body+2]),
+				Channels:      int(binary.LittleEndian.Uint16(wav[body+2 : body+4])),
+				SampleRate:    int(binary.LittleEndian.Uint32(wav[body+4 : body+8])),
+				BitsPerSample: int(binary.LittleEndian.Uint16(wav[body+14 : body+16])),
+			}, nil
+		}
+		offset = body + int(size)
+		if size%2 == 1 { // chunks are word-aligned
+			offset++
+		}
+	}
+	return WavFormat{}, fmt.Errorf("tts: fmt chunk missing")
+}

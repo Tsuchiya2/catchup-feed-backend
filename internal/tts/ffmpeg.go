@@ -76,8 +76,8 @@ func (f *FFmpeg) binary() string {
 
 // ConcatToMP3 concatenates the WAV files into outPath. Every input must
 // share one PCM format, which holds by construction (§12-5): the sentences
-// are VOICEVOX output, and the fabricated silences (silence.go) and decoded
-// jingles (jingle.go) are both built from a measured engine output's format.
+// are VOICEVOX output, and the jingles (jingle.go) are decoded into the format
+// measured from that output.
 // The concat list file is written next to outPath, which the radio batch
 // keeps inside its temp dir (§6-6: 生成途中の失敗はテンポラリディレクトリ内
 // で完結).

@@ -6,7 +6,7 @@ Go 1.27.3 単一モジュール(module name: `catchup-feed`)。バージョン�
 
 - `cmd/server` — Pi 常駐。公開: フィード配信(`/feeds/{token}/*`、URL 埋め込みトークン認証)+ 管理 API(JWT、C-21 フラット構成: `/sources` `/articles` `/subscribers` `/tokens` `/access-logs` `/learning/*` `/books` `/viewers` `/auth/*`)。tailnet 別リスナー: 私的フィード `/private/*` + Mac worker 向け PDF 配信 `GET /private/books/{file}`(D-25)。起動時に冪等マイグレーション(`internal/infra/db.MigrateUp`)を自動適用 — 専用バイナリはない
 - `cmd/worker` — Pi 常駐。robfig/cron で毎時クロール → 本文抽出 → 要約 → 未要約記事の掃き取り(§5.2b)。`jobs` テーブルのコンシューマとして `regenerate_feed` / `notify_episode` / `notify_error` / `cleanup_old_media` を処理(`transcribe` / `book_ingest` は Mac の catchup-feed-ai が claim する — 各コンシューマは自 kind のみスイープする契約)
-- `cmd/radio` — Mac 夜間バッチ(launchd 04:30)。記事選定 → 台本生成 → VOICEVOX → ジングル結合(D-36)→ mp3 → rsync → `episodes`/`segments` 登録。同一ランで学習項目生成・クイズ/週次振り返り/書籍コーナー入りの私的版も作る(Phase 3)
+- `cmd/radio` — Mac 夜間バッチ(launchd 04:30)。記事選定 → 台本生成 → VOICEVOX → ジングル結合(D-36)→ mp3 → rsync → `episodes`/`segments` 登録。作るのは1日1本の通常(公開)配信だけで、記事ゼロの日は何も作らず正常終了する(D-1 / D-50)
 - 補助: `cmd/hash-password`(`make admin-hash`)、`cmd/crawl-once`(開発用の単発クロール。現状維持で確定)
 
 ## このリポジトリの約束

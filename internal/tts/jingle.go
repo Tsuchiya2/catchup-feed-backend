@@ -33,8 +33,7 @@ type Jingle struct {
 	Duration time.Duration
 }
 
-// Jingles is one run's opening/ending pair, decoded once and shared by every
-// episode the run produces.
+// Jingles is one run's opening/ending pair, decoded once per run.
 //
 // A nil *Jingles means the decode degraded (§8): every method below is a
 // no-op, so the episode ships jingle-less and its recorded duration counts
@@ -81,7 +80,7 @@ func (j *Jingles) Duration() time.Duration {
 // Pipeline.synthesize), not from configuration: a concat list mixing sample
 // rates, channel counts or sample widths is broken audio, and deriving the
 // jingle format from a real engine output makes the match structural rather
-// than configured — the same reasoning SilenceWav follows (§12-5).
+// than configured (§12-5).
 //
 // Any failure is returned as an error and the caller degrades to a
 // jingle-less episode (§8); nothing here is worth losing a broadcast over.

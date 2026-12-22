@@ -56,9 +56,7 @@ func buildPrompt(charLimit int, text string) string {
 // truncateInput truncates overly long article text before prompting.
 // The byte budget is enforced by utils/text.TruncateBytes, which backs the
 // cut off to a rune boundary so multi-byte characters (Japanese article
-// bodies) are never split into invalid UTF-8. That helper is shared with the
-// radio outro prompt's 文字数 budget (D-46 (1), TruncateRunes) so both
-// truncation paths stay one tool.
+// bodies) are never split into invalid UTF-8.
 func truncateInput(provider, text string) string {
 	kept, cut := utiltext.TruncateBytes(text, maxInputChars)
 	if !cut {
