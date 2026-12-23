@@ -41,32 +41,3 @@ func TestTruncateBytes(t *testing.T) {
 		})
 	}
 }
-
-func TestTruncateRunes(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		limit   int
-		want    string
-		wantCut bool
-	}{
-		{name: "under the limit is untouched", input: "要約です", limit: 10, want: "要約です"},
-		{name: "exactly at the limit is untouched", input: "要約です", limit: 4, want: "要約です"},
-		{name: "japanese is cut by characters, not bytes", input: "要約です", limit: 2, want: "要約", wantCut: true},
-		{name: "mixed text counts runes", input: "Go 1.27 の要約", limit: 8, want: "Go 1.27 ", wantCut: true},
-		{name: "emoji is one rune", input: "🎙🎙🎙", limit: 2, want: "🎙🎙", wantCut: true},
-		{name: "non-positive limit means no limit", input: "要約です", limit: 0, want: "要約です"},
-		{name: "empty input", input: "", limit: 3, want: ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, cut := text.TruncateRunes(tt.input, tt.limit)
-			assert.Equal(t, tt.want, got)
-			assert.Equal(t, tt.wantCut, cut)
-			assert.True(t, utf8.ValidString(got))
-			if tt.limit > 0 {
-				assert.LessOrEqual(t, text.CountRunes(got), tt.limit)
-			}
-		})
-	}
-}

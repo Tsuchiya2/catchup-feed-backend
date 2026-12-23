@@ -2,6 +2,7 @@ package tts_test
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"os/exec"
@@ -46,11 +47,29 @@ func (f *fakeFFmpeg) run(_ context.Context, _ string, args ...string) error {
 	if i < len(f.durations) {
 		d = f.durations[i]
 	}
-	wav, err := tts.SilenceWav(f.format, d)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(args[len(args)-1], wav, 0o600)
+	return os.WriteFile(args[len(args)-1], silenceWav(f.format, d), 0o600)
+}
+
+// silenceWav builds d of silence as a linear-PCM RIFF/WAVE file with the
+// canonical 44-byte header — the stand-in for a decoded jingle or an engine
+// output.
+func silenceWav(format tts.WavFormat, d time.Duration) []byte {
+	blockAlign := format.Channels * format.BitsPerSample / 8
+	dataSize := int(d.Seconds()*float64(format.SampleRate)) * blockAlign
+
+	b := []byte("RIFF")
+	b = binary.LittleEndian.AppendUint32(b, uint32(36+dataSize))
+	b = append(b, "WAVEfmt "...)
+	b = binary.LittleEndian.AppendUint32(b, 16)
+	b = binary.LittleEndian.AppendUint16(b, format.AudioFormat)
+	b = binary.LittleEndian.AppendUint16(b, uint16(format.Channels))
+	b = binary.LittleEndian.AppendUint32(b, uint32(format.SampleRate))
+	b = binary.LittleEndian.AppendUint32(b, uint32(format.SampleRate*blockAlign))
+	b = binary.LittleEndian.AppendUint16(b, uint16(blockAlign))
+	b = binary.LittleEndian.AppendUint16(b, uint16(format.BitsPerSample))
+	b = append(b, "data"...)
+	b = binary.LittleEndian.AppendUint32(b, uint32(dataSize))
+	return append(b, make([]byte, dataSize)...)
 }
 
 // voicevoxFormat is what the engine emits today (mono 24 kHz 16-bit).
@@ -153,7 +172,7 @@ func TestFFmpeg_DecodeJingles_EmbeddedSources(t *testing.T) {
 }
 
 // TestFFmpeg_DecodeJingles_RealFFmpeg runs the actual binary over the actual
-// embedded assets. The fake writes back SilenceWav's canonical 44-byte
+// embedded assets. The fake writes back silenceWav's canonical 44-byte
 // header, so it can never catch what real ffmpeg does: its wav muxer emits
 // its own LIST/INFO chunk ahead of the data, and both ParseWavFormat and
 // WavDuration have to walk past it to reach fmt/data. This is also the only
@@ -205,10 +224,8 @@ func TestFFmpeg_DecodeJingles_RealFFmpeg(t *testing.T) {
 
 	// The point of all of it: real jingle output and engine-format speech go
 	// through the concat demuxer together.
-	speechWav, err := tts.SilenceWav(format, time.Second)
-	require.NoError(t, err)
 	speech := filepath.Join(dir, "speech.wav")
-	require.NoError(t, os.WriteFile(speech, speechWav, 0o600))
+	require.NoError(t, os.WriteFile(speech, silenceWav(format, time.Second), 0o600))
 
 	out := filepath.Join(dir, "episode.mp3")
 	require.NoError(t, f.ConcatToMP3(context.Background(),

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,9 +52,9 @@ func radioArticles() []repository.RadioArticle {
 
 func TestGenerator_GenerateEpisode_SegmentStructure(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+	segments, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	require.Len(t, segments, 4, "intro + 2 news + outro")
 
@@ -79,7 +78,6 @@ func TestGenerator_GenerateEpisode_SegmentStructure(t *testing.T) {
 	// LLM output is the script verbatim (parse-free design).
 	assert.Equal(t, "原稿1", segments[0].Script)
 	assert.Equal(t, "原稿2", segments[1].Script)
-	assert.Nil(t, drafts, "quizCount=0 must never produce learning items")
 }
 
 // TestGenerator_PromptContainsSummaryOnly pins C-12: the news prompt embeds
@@ -88,9 +86,9 @@ func TestGenerator_GenerateEpisode_SegmentStructure(t *testing.T) {
 // the article text cannot leak into a cloud prompt by construction.
 func TestGenerator_PromptContainsSummaryOnly(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	require.Len(t, llm.prompts, 4)
 
@@ -117,9 +115,9 @@ func TestGenerator_NewsLeadReplacesTransition(t *testing.T) {
 		{ID: 30, Title: "記事C", Category: "dev", SourceName: "Go Blog", Summary: "要約C"},
 	}
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), articles, 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), articles)
 	require.NoError(t, err)
 	require.Len(t, llm.prompts, 5)
 
@@ -140,10 +138,10 @@ func TestGenerator_NewsLeadReplacesTransition(t *testing.T) {
 
 func TestGenerator_IntroAndOutroPrompts(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
 	// 2026-07-05 は日曜日。曜日は Go 側で算出する (D-37 (5)).
-	_, _, err := gen.GenerateEpisode(context.Background(), time.Date(2026, 7, 5, 4, 30, 0, 0, time.UTC), radioArticles(), 0)
+	_, err := gen.GenerateEpisode(context.Background(), time.Date(2026, 7, 5, 4, 30, 0, 0, time.UTC), radioArticles())
 	require.NoError(t, err)
 
 	intro := llm.prompts[0]
@@ -161,7 +159,7 @@ func TestGenerator_IntroAndOutroPrompts(t *testing.T) {
 		"詳しいリンクは番組情報欄に掲載しています。キャッチアップフィード、また明日お会いしましょう。",
 		"クロージング末尾の定型句が渡っている")
 	assert.Contains(t, outro, "個別の記事タイトルは挙げない", "D-37 (7): 総括のみ")
-	assert.NotContains(t, outro, "Go 1.26 リリース", "quizCount=0 の outro に記事タイトルは渡らない")
+	assert.NotContains(t, outro, "Go 1.26 リリース", "outro に記事タイトルは渡らない")
 	assert.NotContains(t, outro, "新しい推論モデル")
 }
 
@@ -171,9 +169,9 @@ func TestGenerator_IntroAndOutroPrompts(t *testing.T) {
 // no raw category slug and no ASCII program name anywhere.
 func TestGenerator_PromptsCarryTheProgramFormat(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	require.Len(t, llm.prompts, 4)
 
@@ -205,12 +203,12 @@ func TestGenerator_UnknownCategoryFallsBackToSlug(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, logger, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, logger)
 
 	articles := []repository.RadioArticle{
 		{ID: 1, Title: "記事X", Category: "product", SourceName: "Src", Summary: "要約X"},
 	}
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), articles, 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), articles)
 	require.NoError(t, err, "未知カテゴリで放送を止めない (§8)")
 
 	assert.Contains(t, llm.prompts[1], "ここからは、productのコーナーです。")
@@ -222,9 +220,9 @@ func TestGenerator_UnknownCategoryFallsBackToSlug(t *testing.T) {
 // 変更しない。実測とのズレは別課題。
 func TestGenerator_NewsPromptKeepsTheLengthSpec(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	assert.Contains(t, llm.prompts[1], "300〜500文字程度")
 }
@@ -243,45 +241,40 @@ func TestGenerator_Errors(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			gen := script.NewGenerator(tt.llm, nil, script.OutroQuizLimits{})
-			segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+			gen := script.NewGenerator(tt.llm, nil)
+			segments, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.wantSub)
 			assert.Nil(t, segments)
-			assert.Nil(t, drafts)
 		})
 	}
 }
 
 func TestGenerator_NoArticles(t *testing.T) {
-	gen := script.NewGenerator(&fakeLLM{}, nil, script.OutroQuizLimits{})
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), nil, 0)
+	gen := script.NewGenerator(&fakeLLM{}, nil)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), nil)
 	assert.Error(t, err)
 }
 
-// TestGenerator_OutroPromptUnchangedWithoutQuiz pins Phase 3 §12-1(公開
-// 版の回帰なし): with quizCount=0 — the only mode the public pipeline used
-// before Phase 3, and every backpressure/dedupe/disabled day after — the
-// outro prompt renders byte-identically to the pre-Phase 3 template. A
-// golden string, not Contains: any drift in the shared template shows up
-// here first.
-func TestGenerator_OutroPromptUnchangedWithoutQuiz(t *testing.T) {
+// TestGenerator_OutroPromptGolden pins the full outro prompt. The golden string
+// predates D-50: it is the prompt the quiz-less days rendered while the
+// learning section still existed, so equality here means the removal changed
+// nothing in the outro's instructions. A golden string, not Contains: any
+// drift in the shared template shows up here first.
+func TestGenerator_OutroPromptGolden(t *testing.T) {
 	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	_, _, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 0)
+	_, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	require.Len(t, llm.prompts, 4)
 
-	assert.Equal(t, goldenQuizlessOutroPrompt, llm.prompts[3],
-		"quizCount=0 must render the exact pre-Phase 3 outro prompt (§12-1)")
+	assert.Equal(t, goldenOutroPrompt, llm.prompts[3])
 }
 
-// goldenQuizlessOutroPrompt is the quiz-less outro prompt for day(4)
-// (2026-07-04、土曜日) and radioArticles(). Shared by the §12-1 regression pin
-// and the D-26 (1) quiz-less retry test: the retry must reuse this exact
-// prompt.
-const goldenQuizlessOutroPrompt = `あなたはラジオ番組「キャッチアップフィード」の放送原稿を書く担当です。次の番組ルールに必ず従ってください。
+// goldenOutroPrompt is the outro prompt for day(4) (2026-07-04、土曜日) and
+// radioArticles().
+const goldenOutroPrompt = `あなたはラジオ番組「キャッチアップフィード」の放送原稿を書く担当です。次の番組ルールに必ず従ってください。
 - 番組そのものが語る形で書く。一人称(私・わたし・僕・我々など)を使わない。
 - 名乗りは番組名だけにする。「パーソナリティの〜」「お送りするのは〜」のように人物として名乗る文は書かない。人物名や肩書きを作らない。名前の伏せ字や記入欄を残さない。
 - 落ち着いたアナウンサー調のですます調で書く。感嘆符は使わない。過度な煽りや呼びかけをしない。
@@ -302,331 +295,9 @@ const goldenQuizlessOutroPrompt = `あなたはラジオ番組「キャッチア
 - 全体で100文字程度にする。
 `
 
-// goldenOutroQuizSection is what quizCount>0 appends to the outro prompt.
-// 出力形式(マーカー・4行の項目フォーマット)は D-37 でも D-46 でも変えて
-// いない — D-26 (1) と §12-1 の縮退・遮断ロジック(マーカー分割・
-// stripQuizLeak・クイズなし再試行)がこの形式に依存している。相乗り
-// セクションを触るときは D-26 を読み直すこと。
-//
-// D-46 (1) で変えたのは**渡す材料の量**だけ: 見出しが「本日の記事一覧」から
-// 「復習候補の記事」になったのは、渡すのが当日の全記事ではなく上位N件に
-// なったため(このテストは2記事日なので絞り込みは効かず全件が出る)。
-const goldenOutroQuizSection = `
-クロージング原稿に続けて、番組の復習コーナーで使う学習項目も作ってください。
-
-復習候補の記事:
-記事1: Go 1.26 リリース
-要約: Go 1.26 の要約テキスト。
-記事2: 新しい推論モデル
-要約: 推論モデルの要約テキスト。
-
-学習項目の条件:
-- 復習候補の記事から技術的な学びが最も大きい記事を1件選び、選んだ記事ごとにクイズを1問作る。
-- クロージング原稿の本文を最後まで書いたあと、「===LEARNING_ITEMS===」という行をこの表記のまま1回だけ出力し、その後に学習項目だけを出力する。クロージング原稿の本文ではクイズや学習項目に一切触れない。
-- 学習項目は選んだ記事ごとに、次の4行をこの順で出力する。各行は改行せず1行に収める。
-記事番号: 復習候補の記事の番号(数字のみ)
-概念: 学習内容の1行見出し
-問題: ラジオで読み上げるクイズ文
-答え: 答えと一言解説
-- 問題と答えは「昨日のニュースで触れた○○ですが」のように、すでに放送済みであることを前提にしたラジオ口調の日本語で書く。記事の要約に書かれている内容だけを根拠にし、事実を付け足さない。要約が「…」で終わっている記事は要約がそこで途切れているので、書かれている範囲だけを使う。
-- 問題と答えも音声合成でそのまま読み上げるため、URL や英数字の羅列を避ける。
-`
-
-// TestGenerator_OutroQuizSectionUnchanged pins that the piggybacked section
-// still renders exactly as before the D-37 rewrite (D-26 / §12-1 の回帰防止):
-// the quiz prompt is the quiz-less prompt plus this section, unchanged.
-func TestGenerator_OutroQuizSectionUnchanged(t *testing.T) {
-	llm := &fakeLLM{responses: []string{"イントロ。", "ニュース1。", "ニュース2。",
-		"アウトロ本文。\n===LEARNING_ITEMS===\n記事番号: 1\n概念: c\n問題: q\n答え: a"}}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
-
-	_, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
-	require.NoError(t, err)
-	require.Len(t, llm.prompts, 4)
-
-	assert.Equal(t, goldenQuizlessOutroPrompt+goldenOutroQuizSection, llm.prompts[3],
-		"相乗りセクションの構造・マーカー・出力形式は D-37 で変更しない")
-	require.Len(t, drafts, 1, "marker split still works on the rewritten prompt")
-}
-
-// TestGenerator_QuizPiggyback covers the D-19 happy path: one extra
-// section on the outro call (LLM 呼び出し回数は不変), the marker split
-// keeping the broadcast outro clean, and the 記事番号 → article_id
-// recovery with the actually-responding provider attached.
-func TestGenerator_QuizPiggyback(t *testing.T) {
-	llm := &fakeLLM{responses: []string{
-		"イントロ。", "ニュース1。", "ニュース2。",
-		"アウトロ本文。\n\n===LEARNING_ITEMS===\n" +
-			"記事番号: 2\n概念: 蒸留による推論モデルの小型化\n" +
-			"問題: 昨日のニュースで触れた新しい推論モデルですが、小型化の鍵は何だったでしょうか。\n" +
-			"答え: 蒸留です。大きなモデルの知識を小さなモデルに移して計算資源を節約するのがポイントでした。",
-	}}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
-
-	segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
-	require.NoError(t, err)
-	require.Len(t, segments, 4, "学習項目セクションはセグメントを増やさない")
-	assert.Equal(t, 4, llm.calls, "D-19: 相乗り — no extra LLM call (§12-3)")
-
-	// The broadcast outro carries neither the marker nor the quiz text.
-	outro := segments[3]
-	assert.Equal(t, entity.SegmentKindOutro, outro.Kind)
-	assert.Equal(t, "アウトロ本文。", outro.Script)
-
-	require.Len(t, drafts, 1)
-	assert.Equal(t, int64(20), drafts[0].ArticleID, "記事番号2 → 2件目の article_id")
-	assert.Equal(t, "gemini", drafts[0].Provider, "provider is the LLM that actually answered")
-	assert.Equal(t, "蒸留による推論モデルの小型化", drafts[0].Concept)
-	assert.Contains(t, drafts[0].Question, "昨日のニュースで触れた")
-	assert.Contains(t, drafts[0].Answer, "蒸留です")
-
-	// The section rides on the outro prompt only; intro/news are untouched.
-	outroPrompt := llm.prompts[3]
-	assert.Contains(t, outroPrompt, "===LEARNING_ITEMS===")
-	assert.Contains(t, outroPrompt, "記事1: Go 1.26 リリース")
-	assert.Contains(t, outroPrompt, "要約: Go 1.26 の要約テキスト。")
-	assert.Contains(t, outroPrompt, "記事2: 新しい推論モデル")
-	assert.Contains(t, outroPrompt, "1件選び")
-	assert.Contains(t, outroPrompt, "放送済みであることを前提にしたラジオ口調")
-	for i, name := range []string{"intro", "news1", "news2"} {
-		assert.NotContains(t, llm.prompts[i], "学習項目", "%s prompt must stay unchanged (§12-1)", name)
-	}
-}
-
-// TestGenerator_QuizDegradation pins §5.1: every quiz-side deviation of
-// the model output degrades to "no items today" — never to an error, and
-// never into the broadcast script.
-func TestGenerator_QuizDegradation(t *testing.T) {
-	tests := []struct {
-		name      string
-		outro     string
-		wantOutro string
-	}{
-		{
-			name:      "marker missing — whole output is the outro",
-			outro:     "マーカーを忘れたアウトロ。",
-			wantOutro: "マーカーを忘れたアウトロ。",
-		},
-		{
-			name:      "section present but unparseable",
-			outro:     "アウトロ。\n===LEARNING_ITEMS===\nろくでもない自由文だけが続く。",
-			wantOutro: "アウトロ。",
-		},
-		{
-			name:      "section with out-of-range article number",
-			outro:     "アウトロ。\n===LEARNING_ITEMS===\n記事番号: 9\n概念: c\n問題: q\n答え: a",
-			wantOutro: "アウトロ。",
-		},
-		{
-			// レビュー差し戻し B-1: マーカー表記崩れ(空白入り)。分割は
-			// found=false に倒れるが、クイズ本文が公開 outro に残っては
-			// ならない — stripQuizLeak が切り落とす。
-			name:      "marker mangled with whitespace, items present — body truncated",
-			outro:     "アウトロ。\n=== LEARNING_ITEMS ===\n記事番号: 1\n概念: c\n問題: q\n答え: a",
-			wantOutro: "アウトロ。",
-		},
-		{
-			// レビュー差し戻し B-1: マーカー省略で項目直書き(フォール
-			// バック末端の Ollama で最も起きやすい逸脱)。
-			name:      "marker omitted, items written directly — body truncated",
-			outro:     "アウトロ。\n記事番号: 1\n概念: c\n問題: q\n答え: a",
-			wantOutro: "アウトロ。",
-		},
-		{
-			name:      "marker omitted, items with full-width colon — body truncated",
-			outro:     "アウトロ。\n記事番号:1\n概念:c\n問題:q\n答え:a",
-			wantOutro: "アウトロ。",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			llm := &fakeLLM{responses: []string{"イントロ。", "ニュース1。", "ニュース2。", tt.outro}}
-			gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
-
-			segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
-			require.NoError(t, err, "quiz-side failures must not abort the episode (§5.1)")
-			require.Len(t, segments, 4)
-			assert.Equal(t, tt.wantOutro, segments[3].Script)
-			assert.Empty(t, drafts)
-		})
-	}
-}
-
-// TestGenerator_QuizEmptyOutroQuizlessRetry pins D-26 (1) (2026-07-13 欠番
-// 障害の恒久対応): a piggybacked outro whose broadcast body comes back empty
-// — the response starts with the marker, or the §12-1 truncation removed
-// everything — is retried exactly once with the quiz-less pre-Phase 3
-// prompt, skipping the day's item generation (§5.1 と同じ「クイズなし」
-// への縮退で放送を守る). Only when the retry is also empty does the day
-// skip (§8), and a successful piggyback never triggers the retry.
-func TestGenerator_QuizEmptyOutroQuizlessRetry(t *testing.T) {
-	const itemLines = "記事番号: 1\n概念: c\n問題: q\n答え: a"
-	tests := []struct {
-		name       string
-		outro      string // 4th LLM response (piggybacked outro)
-		retryOutro string // 5th LLM response, "" = no 5th call expected
-		wantCalls  int
-		wantOutro  string
-		wantErr    bool
-	}{
-		{
-			name:       "response starts with the marker — retry succeeds quiz-less",
-			outro:      "===LEARNING_ITEMS===\n" + itemLines,
-			retryOutro: "再試行のアウトロ。",
-			wantCalls:  5,
-			wantOutro:  "再試行のアウトロ。",
-		},
-		{
-			name:       "marker omitted, whole response is item lines — retry succeeds quiz-less",
-			outro:      itemLines,
-			retryOutro: "再試行のアウトロ。",
-			wantCalls:  5,
-			wantOutro:  "再試行のアウトロ。",
-		},
-		{
-			name:       "retry also empty — empty script error, day skipped (§8)",
-			outro:      "===LEARNING_ITEMS===\n" + itemLines,
-			retryOutro: "   ",
-			wantCalls:  5,
-			wantErr:    true,
-		},
-		{
-			// §12-1 applies to the retry body too: the retrying model just
-			// deviated into the composite format, so volunteered item lines
-			// are truncated out of the broadcast even without any quiz
-			// instruction in the retry prompt.
-			name:       "retry volunteers quiz-like lines after the body — truncated, body ships",
-			outro:      "===LEARNING_ITEMS===\n" + itemLines,
-			retryOutro: "再試行のアウトロ。\n" + itemLines,
-			wantCalls:  5,
-			wantOutro:  "再試行のアウトロ。",
-		},
-		{
-			name:       "retry is quiz-like lines only — truncated to empty, day skipped (§8)",
-			outro:      "===LEARNING_ITEMS===\n" + itemLines,
-			retryOutro: itemLines,
-			wantCalls:  5,
-			wantErr:    true,
-		},
-		{
-			name:      "piggyback succeeds — no retry, drafts kept",
-			outro:     "アウトロ本文。\n===LEARNING_ITEMS===\n記事番号: 2\n概念: c\n問題: q\n答え: a",
-			wantCalls: 4,
-			wantOutro: "アウトロ本文。",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			responses := []string{"イントロ。", "ニュース1。", "ニュース2。", tt.outro}
-			if tt.retryOutro != "" {
-				responses = append(responses, tt.retryOutro)
-			}
-			llm := &fakeLLM{responses: responses}
-			gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
-
-			segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
-
-			assert.Equal(t, tt.wantCalls, llm.calls,
-				"D-26: 再試行は1回だけ(成功時は再試行なし)")
-			if tt.wantCalls == 5 {
-				assert.Equal(t, goldenQuizlessOutroPrompt, llm.prompts[4],
-					"the retry must use the exact quiz-less pre-Phase 3 prompt (quizPrompt count<=0 経路)")
-			}
-
-			if tt.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), "empty script")
-				assert.Nil(t, segments)
-				assert.Nil(t, drafts)
-				return
-			}
-			require.NoError(t, err)
-			require.Len(t, segments, 4)
-			assert.Equal(t, tt.wantOutro, segments[3].Script)
-			if tt.wantCalls == 5 {
-				assert.Nil(t, drafts,
-					"quiz-less retry must skip the day's item generation (§5.1 縮退)")
-			} else {
-				require.Len(t, drafts, 1, "a successful piggyback keeps its drafts")
-				assert.Equal(t, int64(20), drafts[0].ArticleID)
-			}
-		})
-	}
-}
-
-// TestGenerator_QuizLeakBeforeValidMarker: a model that writes item lines
-// BEFORE a well-formed marker section. The section still parses (items are
-// kept), but the leaked copy is truncated out of the broadcast body — the
-// two nets operate independently (§12-1).
-func TestGenerator_QuizLeakBeforeValidMarker(t *testing.T) {
-	llm := &fakeLLM{responses: []string{"イントロ。", "ニュース1。", "ニュース2。",
-		"アウトロ。\n記事番号: 1\n概念: c1\n問題: q1\n答え: a1\n" +
-			"===LEARNING_ITEMS===\n記事番号: 2\n概念: c2\n問題: q2\n答え: a2"}}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
-
-	segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
-	require.NoError(t, err)
-	require.Len(t, segments, 4)
-	assert.Equal(t, "アウトロ。", segments[3].Script, "leaked item lines must not reach the broadcast")
-	require.Len(t, drafts, 1, "the marker section itself still yields the item")
-	assert.Equal(t, int64(20), drafts[0].ArticleID)
-}
-
-// TestGenerator_QuizSectionOmittedWhenBudgetCannotFit covers the D-46 (1)
-// 縮退の end-to-end: 候補一覧が下限まで縮めても文字数予算に収まらない日は、
-// アウトロプロンプトから相乗りセクションが消え、当日の学習項目は生成されない。
-// **放送は止めない**(§5.2 と同じ「クイズなし」方向)。
-//
-// ここで固定したい退行は2つある。(1) 巨大なプロンプトをそのまま投げて Groq の
-// 413 を踏む(2026-09-25 欠番と同じ失敗モード)こと。(2) セクションを省いたのに
-// quizCount>0 のまま generateOutro へ渡し、存在しないマーカーを探して
-// 「section missing」の WARN と無意味な D-26 (1) 再試行を起こすこと。
-func TestGenerator_QuizSectionOmittedWhenBudgetCannotFit(t *testing.T) {
-	var buf bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	llm := &fakeLLM{}
-	gen := script.NewGenerator(llm, logger, script.OutroQuizLimits{})
-
-	// タイトルを 300 文字にすると、1件あたり 300 + ラベル + 下限要約で
-	// 350 文字超になり、8件で文字数予算(2,800)を超える。
-	articles := make([]repository.RadioArticle, 8)
-	for i := range articles {
-		articles[i] = repository.RadioArticle{
-			ID:          int64(i + 1),
-			Title:       strings.Repeat("長", 300),
-			Category:    "dev",
-			SourceName:  "Example",
-			Summary:     strings.Repeat("要", 900),
-			PublishedAt: day(1),
-		}
-	}
-
-	segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), articles, 1)
-	require.NoError(t, err, "放送は止めない")
-	require.Len(t, segments, len(articles)+2)
-	assert.Empty(t, drafts, "当日の学習項目は生成しない")
-
-	outroPrompt := llm.prompts[len(llm.prompts)-1]
-	assert.NotContains(t, outroPrompt, "復習候補の記事",
-		"相乗りセクションはプロンプトに載らない")
-	assert.NotContains(t, outroPrompt, "===LEARNING_ITEMS===")
-
-	logs := buf.String()
-	assert.Contains(t, logs, "outro quiz section omitted",
-		"運用ミスに気づけるよう WARN を残す")
-	assert.NotContains(t, logs, "learning-item section missing",
-		"セクションを出していないのにマーカーを探してはいけない")
-	assert.NotContains(t, logs, "quizless_retry",
-		"D-26 (1) の再試行は走らない(同一プロンプトになるだけ)")
-}
-
 // TestGenerator_SanitizesSegmentScripts pins the D-41 改訂 placement: 生成した
 // セグメント台本は GenerateEpisode が返す時点で既にサニタイズ済みである。
 // TTS も segments テーブルもこの文字列しか見ないため、音声と DB は一致する。
-//
-// アウトロについては順序も固定する: サニタイズは cutQuizSection /
-// stripQuizLeak の**後**でなければならない(マーカー検出を乱さない)。この
-// ケースは相乗りクイズが正常にパースされることを同時に確かめている。
 func TestGenerator_SanitizesSegmentScripts(t *testing.T) {
 	// 2026-09-25 の -dry-run で gpt-oss が実際に出した逸脱そのもの。
 	const hashSentence = "例として activesupport‑7.2.4.gem のハッシュは b97027b31e111 となっています。"
@@ -634,12 +305,11 @@ func TestGenerator_SanitizesSegmentScripts(t *testing.T) {
 		"おはようございます。" + hashSentence,
 		"CI/CD（継続的インテグレーション／デリバリー）の話題です。",
 		"SHA‑256 の話題です。",
-		"アウトロ本文。" + hashSentence +
-			"\n===LEARNING_ITEMS===\n記事番号: 1\n概念: c\n問題: q\n答え: a",
+		"アウトロ本文。" + hashSentence,
 	}}
-	gen := script.NewGenerator(llm, nil, script.OutroQuizLimits{})
+	gen := script.NewGenerator(llm, nil)
 
-	segments, drafts, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles(), 1)
+	segments, err := gen.GenerateEpisode(context.Background(), day(4), radioArticles())
 	require.NoError(t, err)
 	require.Len(t, segments, 4)
 
@@ -649,8 +319,6 @@ func TestGenerator_SanitizesSegmentScripts(t *testing.T) {
 	assert.Equal(t, "SHA-256 の話題です。", segments[2].Script, "U+2011 は正規化、SHA-256 は残す")
 	assert.Equal(t, "アウトロ本文。", segments[3].Script)
 
-	require.Len(t, drafts, 1, "サニタイズは相乗りクイズの分離を壊さない")
-	assert.Equal(t, "c", drafts[0].Concept)
 	for _, seg := range segments {
 		assert.NotContains(t, seg.Script, "‑", "異体ハイフンが音声に残らない")
 		assert.NotContains(t, seg.Script, "b97027b31e111", "ハッシュが音声に残らない")

@@ -39,7 +39,7 @@ var ErrNoProviders = errors.New("summarizer: no providers configured")
 // D-41 dropped the Groq free-tier TPM from 12,000 to 8,000, the un-narrowed
 // outro prompt no longer fit Groq at ALL on an 8-article day: it came back
 // 413 Request too large, which waiting cannot fix — so the prompt itself was
-// narrowed (D-46 (1), internal/script/quizprompt.go) instead of leaning on
+// narrowed (D-46 (1); D-50 で相乗りクイズごと撤去) instead of leaning on
 // this retry. (b) Exhausting retryWaitBudget and landing on Ollama is a
 // legitimate outcome, but only if Ollama can actually finish; radio therefore
 // gives that stage its own, much longer timeout (WithOllamaTimeout).

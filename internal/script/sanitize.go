@@ -19,8 +19,6 @@ import (
 //
 // 適用範囲はセグメント台本(= 音声になり segments.script に残る文字列)のみ。
 // ショーノートには掛けない — URL を意図的に含み、音声にならないため。
-// 呼び出しは cutQuizSection / stripQuizLeak の後でなければならない(マーカー
-// 検出を乱さない)。
 //
 // 設計方針は「狭く落とす」: 落とすのはハッシュ・チェックサムのような読み上げ
 // 不能な英数字の羅列を含む**文**だけで、版数 (Rails 8.1.4 / v1.16.6 / 0.57.0)
@@ -115,11 +113,7 @@ func (r sanitizeReport) changed() bool {
 //
 // 【既知の限界】この never-empty は**渡された文字列の単位**で効く。したがって
 // 1文しかないテキストは、羅列を含んでいても必ず原文のまま残る。セグメント台本
-// (intro / news / outro / book_review / review) は複数文なので実害は無いが、
-// クイズ項目の question / answer は1〜2文が普通で、削除は事実上効かない。
-// クイズ側は「項目のフィールドが空になるなら**その項目を当日の出題から外す**」
-// (§5.2 の既存縮退と同方向) という別の縮退が要る — 相乗りクイズの生成時点
-// (QuizDraft) でのサニタイズと併せて追い PR で対応する。
+// (intro / news / outro) は複数文なので実害は無い。
 func sanitizeScript(text string) (string, sanitizeReport) {
 	normalized, rep := normalizeSpeechChars(text)
 
