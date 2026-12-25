@@ -67,13 +67,6 @@ func (s *stubEpisodeRepo) ClearAudio(context.Context, int64) error { return nil 
 
 func (s *stubEpisodeRepo) ListAudioPaths(context.Context) ([]string, error) { return nil, nil }
 
-func (s *stubEpisodeRepo) ListRecent(_ context.Context, limit int) ([]*entity.Episode, error) {
-	if s.listErr != nil {
-		return nil, s.listErr
-	}
-	return sortAndLimit(append([]*entity.Episode(nil), s.episodes...), limit), nil
-}
-
 func (s *stubEpisodeRepo) ListSegments(context.Context, int64) ([]*entity.Segment, error) {
 	return nil, nil
 }
@@ -364,9 +357,9 @@ func TestPublicFeed_ListError(t *testing.T) {
 // ---- channel artwork ----
 
 // artworkRoute is one URL the artwork is reachable at. Every case below
-// runs against all four: the fingerprinted URLs (new, content-addressed,
+// runs against all of them: the fingerprinted URLs (new, content-addressed,
 // immutable) and the legacy fixed ones (kept alive because apps that
-// subscribed before cache busting still hold them), on both listeners.
+// subscribed before cache busting still hold them).
 type artworkRoute struct {
 	name         string
 	handler      func(f *fixture) http.Handler
@@ -377,7 +370,6 @@ type artworkRoute struct {
 
 func artworkRoutes() []artworkRoute {
 	public := func(f *fixture) http.Handler { return f.publicMux }
-	private := func(f *fixture) http.Handler { return f.server.PrivateHandler() }
 	return []artworkRoute{
 		{
 			name:         "public fingerprinted",
@@ -393,18 +385,6 @@ func artworkRoutes() []artworkRoute {
 			cacheControl: "public, max-age=86400",
 			wantLookups:  1,
 		},
-		{
-			name:         "private fingerprinted",
-			handler:      private,
-			path:         func(*fixture) string { return "/private/artwork/" + artworkFileName },
-			cacheControl: "public, max-age=31536000, immutable",
-		},
-		{
-			name:         "private legacy",
-			handler:      private,
-			path:         func(*fixture) string { return "/private/artwork.jpg" },
-			cacheControl: "public, max-age=86400",
-		},
 		// D-33(4): 正準でない {fp} も画像は返すが immutable は付かない。
 		// URL が内容に紐づいていない以上、1年 immutable の根拠がないため。
 		{
@@ -413,12 +393,6 @@ func artworkRoutes() []artworkRoute {
 			path:         func(f *fixture) string { return "/feeds/" + f.plaintext + "/artwork/deadbeef.jpg" },
 			cacheControl: "public, max-age=86400",
 			wantLookups:  1,
-		},
-		{
-			name:         "private fingerprinted with a stale fp",
-			handler:      private,
-			path:         func(*fixture) string { return "/private/artwork/deadbeef.jpg" },
-			cacheControl: "public, max-age=86400",
 		},
 	}
 }
@@ -445,7 +419,6 @@ func TestArtwork_Serves(t *testing.T) {
 			// アートワーク取得はアプリのキャッシュ通信であり、feed.xml のポーリングと
 			// 区別できない nil-episode 行を作らない。
 			assert.Empty(t, f.accessLogs.records, "artwork fetches are not access-logged")
-			// 私的経路は subscriber 概念の外: トークン照会は起きない。
 			assert.Equal(t, tt.wantLookups, f.tokens.lookups)
 		})
 	}
@@ -505,11 +478,6 @@ func TestArtwork_StaleFingerprintServesCurrentImage(t *testing.T) {
 			assert.Equal(t, artworkETag, pub.Header().Get("ETag"), "検証子は常に現在の画像のもの")
 			assert.Equal(t, "public, max-age=86400", pub.Header().Get("Cache-Control"),
 				"正準でない URL に immutable を付けない")
-
-			priv := f.get(t, f.server.PrivateHandler(), "/private/artwork/"+file, nil)
-			require.Equal(t, http.StatusOK, priv.Code)
-			assert.Equal(t, artworkJPEG, priv.Body.Bytes())
-			assert.Equal(t, "public, max-age=86400", priv.Header().Get("Cache-Control"))
 
 			assert.Empty(t, f.accessLogs.records)
 		})
@@ -645,22 +613,6 @@ func TestPublicFeed_ChannelArtworkTags(t *testing.T) {
 	// フィードが指す URL は実際に配信されているルートでなければならない。
 	art := f.get(t, f.publicMux, "/feeds/"+f.plaintext+"/artwork/"+artworkFingerprint+".jpg", nil)
 	assert.Equal(t, http.StatusOK, art.Code)
-}
-
-// 私的フィードのチャンネル画像 URL は /private 配下で、公開ホストを広告しない。
-func TestPrivateFeed_ChannelArtworkTags(t *testing.T) {
-	f := newFixture(t, Config{})
-	f.episodes.episodes = []*entity.Episode{sampleEpisode(9, entity.FeedKindPrivate, "j", time.Now())}
-
-	rec := f.get(t, f.server.PrivateHandler(), "http://pi.tailnet:8081/private/feed.xml", nil)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	artworkURL := "http://pi.tailnet:8081/private/artwork/" + artworkFingerprint + ".jpg"
-	assert.Contains(t, body, `<itunes:image href="`+artworkURL+`"`)
-	assert.Contains(t, body, "<url>"+artworkURL+"</url>")
-	assert.NotContains(t, body, "radio.catchup-feed.com")
-	assert.NotContains(t, body, "/artwork.jpg")
 }
 
 // ---- mp3 delivery (C-10) ----
@@ -900,86 +852,6 @@ func TestAudioRelPath(t *testing.T) {
 	}
 }
 
-// ---- private listener (§3.1, C-5) ----
-
-func TestPrivateFeed_NoAuthAllKinds(t *testing.T) {
-	f := newFixture(t, Config{})
-	now := time.Now()
-	f.episodes.episodes = []*entity.Episode{
-		sampleEpisode(1, entity.FeedKindPublic, "public one", now.Add(-24*time.Hour)),
-		sampleEpisode(2, entity.FeedKindPrivate, "private journal", now),
-	}
-	handler := f.server.PrivateHandler()
-
-	rec := f.get(t, handler, "http://pi.tailnet:8081/private/feed.xml", nil)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	assert.Contains(t, body, "private journal")
-	assert.Contains(t, body, "public one")
-	// enclosure は /private 配下、ベース URL はリクエストの Host から導出。
-	assert.Contains(t, body, `url="http://pi.tailnet:8081/private/episodes/2.mp3"`)
-	assert.Contains(t, body, `url="http://pi.tailnet:8081/private/episodes/1.mp3"`)
-	// 私的経路は subscriber 概念の外: アクセスログもトークン照会も発生しない。
-	assert.Empty(t, f.accessLogs.records)
-	assert.Zero(t, f.tokens.lookups)
-}
-
-// TestPrivateFeed_CollapsesDailyPair pins the Phase 3 §7.1 fold: the radio
-// batch inserts a public and a private episode with the SAME published_at
-// (one selection timestamp per run), and the private feed must show only
-// the private one — the public twin is a strict subset of it. Unpaired
-// public episodes (私的版の生成が縮退した日, pre-Phase 3 の既存行) keep
-// appearing; the public feed path is untouched (§12-1).
-func TestPrivateFeed_CollapsesDailyPair(t *testing.T) {
-	now := time.Now()
-	f := newFixture(t, Config{})
-	f.episodes.episodes = []*entity.Episode{
-		sampleEpisode(1, entity.FeedKindPublic, "twin public edition", now),
-		sampleEpisode(2, entity.FeedKindPrivate, "twin private edition", now),
-		sampleEpisode(3, entity.FeedKindPublic, "solo public edition", now.Add(-24*time.Hour)),
-	}
-
-	rec := f.get(t, f.server.PrivateHandler(), "http://pi.tailnet:8081/private/feed.xml", nil)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	assert.Contains(t, body, "twin private edition")
-	assert.NotContains(t, body, "twin public edition",
-		"同一 published_at の公開版は私的フィードでは畳まれる(毎朝の二重掲載防止)")
-	assert.Contains(t, body, "solo public edition",
-		"私的版が欠けた日は公開版がフォールバックとして残る (§9)")
-}
-
-func TestPrivateFeed_ConfiguredBaseURL(t *testing.T) {
-	f := newFixture(t, Config{PrivateBaseURL: "http://100.64.0.1:8081"})
-	f.episodes.episodes = []*entity.Episode{sampleEpisode(9, entity.FeedKindPrivate, "j", time.Now())}
-
-	rec := f.get(t, f.server.PrivateHandler(), "http://whatever/private/feed.xml", nil)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Contains(t, rec.Body.String(), `url="http://100.64.0.1:8081/private/episodes/9.mp3"`)
-}
-
-func TestPrivateEpisode_ServesPrivateKindWithRange(t *testing.T) {
-	f, _ := newAudioFixture(t)
-	f.episodes.episodes[0].FeedKind = entity.FeedKindPrivate
-	handler := f.server.PrivateHandler()
-
-	rec := f.get(t, handler, "/private/episodes/1.mp3", map[string]string{"Range": "bytes=0-3"})
-
-	require.Equal(t, http.StatusPartialContent, rec.Code)
-	assert.Equal(t, "0123", rec.Body.String())
-	assert.Equal(t, "bytes 0-3/16", rec.Header().Get("Content-Range"))
-	assert.Empty(t, f.accessLogs.records, "private deliveries are not access-logged")
-}
-
-func TestPrivateEpisode_UnknownID(t *testing.T) {
-	f, _ := newAudioFixture(t)
-	rec := f.get(t, f.server.PrivateHandler(), "/private/episodes/42.mp3", nil)
-	assert.Equal(t, http.StatusNotFound, rec.Code)
-}
-
 func TestEpisodeIDFromFile(t *testing.T) {
 	tests := []struct {
 		file   string
@@ -1064,18 +936,4 @@ func TestFeedsCatchAllShieldsAuthStack(t *testing.T) {
 			assert.Zero(t, f.tokens.lookups, "the catch-all must not verify tokens")
 		})
 	}
-}
-
-// 私的フィードの channel <link> は私的ベース URL を指す(公開ドメインを
-// 私的フィードに広告しない)。
-func TestPrivateFeed_ChannelLinkUsesPrivateBase(t *testing.T) {
-	f := newFixture(t, Config{PrivateBaseURL: "http://100.64.0.1:8081"})
-	f.episodes.episodes = []*entity.Episode{sampleEpisode(9, entity.FeedKindPrivate, "j", time.Now())}
-
-	rec := f.get(t, f.server.PrivateHandler(), "http://whatever/private/feed.xml", nil)
-
-	require.Equal(t, http.StatusOK, rec.Code)
-	body := rec.Body.String()
-	assert.Contains(t, body, "<link>http://100.64.0.1:8081</link>")
-	assert.NotContains(t, body, "radio.catchup-feed.com")
 }

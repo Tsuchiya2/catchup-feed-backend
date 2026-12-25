@@ -23,27 +23,15 @@ type notifyEpisodePayload struct {
 }
 
 // NotifyEpisodeHandler handles 'notify_episode' (§7): the admin channels
-// (Destinations, D-29: email) get title + show notes + episode URL. This
-// mail is a delivery-confirmation for the admin only — the friend fan-out
-// was removed by D-32 (友人への周知はポッドキャストアプリの購読のみで
-// 足りる、C-11 の読み替え).
-//
-// 契約 (Phase 3 §12-7): radio は notify_episode ジョブを公開エピソードに
-// 対して**のみ**積む(「積まない」方式)。このハンドラは feed_kind に依らず
-// 管理チャネルへ show_notes を転送するため、私的エピソード — その show
-// notes は復習 concept 一覧などの学習コンテンツを含む — のジョブが積まれた
-// 時点で §10(学習コンテンツを外部チャネルに流さない)に違反する。
-// エンキュー側の遵守が前提であり、ここに feed_kind ガードは足していない
-// (公開版の通知経路に一切差分を出さないため、§12-1)。
+// (Destinations, D-29: email) get title + show notes. This mail is a
+// delivery-confirmation for the admin only — the friend fan-out was removed
+// by D-32 (友人への周知はポッドキャストアプリの購読のみで足りる、C-11 の
+// 読み替え). It carries no episode link: every audio URL embeds a friend's
+// token (C-9) and tokens are unrecoverable hashes (D-5).
 type NotifyEpisodeHandler struct {
 	Episodes     EpisodeGetter
 	Destinations []notify.Destination
-	// PrivateBaseURL builds the admin-facing episode link
-	// ({base}/private/episodes/{id}.mp3). Empty = no link: a public link
-	// cannot exist because every public URL embeds a friend's token (C-9)
-	// and tokens are unrecoverable hashes (D-5).
-	PrivateBaseURL string
-	Logger         *slog.Logger
+	Logger       *slog.Logger
 }
 
 // Handle sends the notifications. Failures of individual channels are
@@ -71,10 +59,6 @@ func (h *NotifyEpisodeHandler) Handle(ctx context.Context, job *entity.Job) erro
 		Subject: episode.Title,
 		Body:    episode.ShowNotes,
 	}
-	if h.PrivateBaseURL != "" {
-		msg.Link = fmt.Sprintf("%s/private/episodes/%d.mp3", h.PrivateBaseURL, episode.ID)
-	}
-
 	var errs []error
 	for _, destination := range h.Destinations {
 		if err := destination.Notify(ctx, msg); err != nil {

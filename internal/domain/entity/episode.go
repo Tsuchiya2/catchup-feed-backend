@@ -2,9 +2,9 @@ package entity
 
 import "time"
 
-// Episode feed kinds (§4: episodes.feed_kind). The private feed lives
-// outside the subscriber concept: 'private' episodes are served only by the
-// tailnet-bound handler and never pass token verification (§4 設計メモ).
+// Episode feed kinds (§4: episodes.feed_kind). 新しく書くのは常に
+// FeedKindPublic(D-50: 私的配信は廃止)。FeedKindPrivate は過去の私的
+// エピソードの行を表す値としてだけ残す — 公開経路に出さないことの確認に使う。
 const (
 	FeedKindPublic  = "public"
 	FeedKindPrivate = "private"

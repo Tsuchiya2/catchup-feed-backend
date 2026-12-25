@@ -124,8 +124,7 @@ func initDatabase(logger *slog.Logger) *sql.DB {
 // setupJobsConsumer wires the §3.3 consumer: the SMTP mailer feeds the
 // admin email destination (D-29: 本人向け通知はメールに一本化 — friend
 // fan-out removed by D-32), plus the four Phase 1 handlers. Feed config
-// supplies the audio dir (D-4 cleanup) and the private base URL used for
-// the admin-facing episode link.
+// supplies the audio dir (D-4 cleanup).
 func setupJobsConsumer(logger *slog.Logger, database *sql.DB) *jobs.Consumer {
 	mailer := notify.LoadSMTPFromEnv(logger)
 	destinations := notify.LoadDestinationsFromEnv(logger, mailer)
@@ -133,10 +132,9 @@ func setupJobsConsumer(logger *slog.Logger, database *sql.DB) *jobs.Consumer {
 	episodeRepo := pgRepo.NewEpisodeRepo(database)
 
 	episodeHandler := &jobs.NotifyEpisodeHandler{
-		Episodes:       episodeRepo,
-		Destinations:   destinations,
-		PrivateBaseURL: feedCfg.PrivateBaseURL,
-		Logger:         logger,
+		Episodes:     episodeRepo,
+		Destinations: destinations,
+		Logger:       logger,
 	}
 
 	return &jobs.Consumer{

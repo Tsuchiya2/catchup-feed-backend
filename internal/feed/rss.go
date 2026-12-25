@@ -29,8 +29,7 @@ type channelMeta struct {
 	Description string
 	Language    string // "ja" for pulse
 	// ImageURL is the absolute channel-artwork URL, built the same way as
-	// the enclosure URLs: under the token path for the public feed, under
-	// /private for the tailnet feed. Empty omits the image tags.
+	// the enclosure URLs: under the token path. Empty omits the image tags.
 	ImageURL string
 }
 
@@ -95,8 +94,7 @@ type rssEnclosure struct {
 }
 
 // renderRSS builds the RSS 2.0 XML for the given episodes. enclosureURL
-// maps an episode to its audio URL — for the public feed that is the
-// token path (C-9), for the private feed the /private path.
+// maps an episode to its audio URL under the token path (C-9).
 func renderRSS(meta channelMeta, episodes []*entity.Episode, enclosureURL func(*entity.Episode) string) ([]byte, error) {
 	items := make([]rssItem, 0, len(episodes))
 	for _, ep := range episodes {
@@ -156,12 +154,6 @@ func publicEnclosureURL(baseURL, token string, episodeID int64) string {
 	return fmt.Sprintf("%s/feeds/%s/episodes/%d.mp3", baseURL, url.PathEscape(token), episodeID)
 }
 
-// privateEnclosureURL builds the unauthenticated tailnet audio URL:
-// /private/episodes/{id}.mp3.
-func privateEnclosureURL(baseURL string, episodeID int64) string {
-	return fmt.Sprintf("%s/private/episodes/%d.mp3", baseURL, episodeID)
-}
-
 // publicArtworkURL builds the channel-artwork URL under the same token
 // path as the feed itself (C-9):
 // /feeds/{token}/artwork/{fingerprint}.jpg.
@@ -172,12 +164,6 @@ func privateEnclosureURL(baseURL string, episodeID int64) string {
 // logo forever no matter what the Pi returns.
 func publicArtworkURL(baseURL, token string) string {
 	return fmt.Sprintf("%s/feeds/%s/artwork/%s", baseURL, url.PathEscape(token), artworkFileName)
-}
-
-// privateArtworkURL builds the tailnet artwork URL:
-// /private/artwork/{fingerprint}.jpg.
-func privateArtworkURL(baseURL string) string {
-	return baseURL + "/private/artwork/" + artworkFileName
 }
 
 // itunesDuration renders seconds in the M:SS / H:MM:SS form podcast apps

@@ -175,21 +175,6 @@ func TestArtworkURLs(t *testing.T) {
 		"https://radio.catchup-feed.com/feeds/tok%2Fen/artwork/"+artworkFingerprint+".jpg",
 		publicArtworkURL("https://radio.catchup-feed.com", "tok/en"),
 		"the token segment must be path-escaped like the enclosure URLs")
-	assert.Equal(t,
-		"http://pi.tailnet:8081/private/artwork/"+artworkFingerprint+".jpg",
-		privateArtworkURL("http://pi.tailnet:8081"))
-}
-
-func TestRenderRSS_PrivateEnclosureURL(t *testing.T) {
-	episodes := []*entity.Episode{
-		sampleEpisode(5, entity.FeedKindPrivate, "journal", time.Now()),
-	}
-	out, err := renderRSS(channelMeta{Title: "t", Link: "l", Description: "d", Language: "ja"},
-		episodes, func(ep *entity.Episode) string {
-			return privateEnclosureURL("http://pi.tailnet:8081", ep.ID)
-		})
-	require.NoError(t, err)
-	assert.Contains(t, string(out), `url="http://pi.tailnet:8081/private/episodes/5.mp3"`)
 }
 
 func TestRenderRSS_EscapesUntrustedText(t *testing.T) {

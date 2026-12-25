@@ -79,7 +79,7 @@ func TestArtworkFingerprint_DerivedFromEmbeddedBytes(t *testing.T) {
 	assert.Len(t, artworkETag, 66, "64 hex chars + 2 quotes")
 
 	// URL の fingerprint と ETag は同一ダイジェスト由来(同じバイト列なら
-	// 再起動をまたいでも2つのリスナー間でも同じ値になる)。
+	// 再起動をまたいでも同じ値になる)。
 	assert.True(t, strings.HasPrefix(artworkDigest, artworkFingerprint))
 
 	// 別バイト列は別ダイジェスト = 別 URL・別 ETag。
