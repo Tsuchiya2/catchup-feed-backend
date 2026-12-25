@@ -1,15 +1,19 @@
-# M3 Mac セットアップ手順(pulse Phase 1)
+# M3 Mac セットアップ手順
 
 対象: M3 MacBook Pro(夜間バッチ)。radio + VOICEVOX Engine + Ollama を載せる(設計書 §3)。
 Mac が閉じている・電源が無い日はエピソード欠番で**正常**(縮退許容)。ここに冗長化・リトライ装置は作らない。
 
 前提: Homebrew、Tailscale 参加済み、Pi 側のセットアップ(deploy/pi.md 1〜4章)完了。
 
+**Tailscale アプリの設定で「ログイン時に起動」(Launch Tailscale at login)がオンになっていることを確認する** — オフのまま Mac を再起動すると tailnet が切れたままになり、03:00 の文字起こしが失敗する(2026-12-25 に発生。04:30 の radio はプリフライトが Tailscale を起こすが、文字起こしにその仕掛けは無い)。
+
+コマンドのブロックには `#` のコメントが入っている。対話 zsh の既定では `#` 以降もコメント扱いされず**実行対象になる**ので、貼る前に一度 `setopt interactivecomments` を実行しておく(`~/.zshrc` に書けば以後は不要)。
+
 ディレクトリ規約(以下この配置を前提にする):
 
 ```text
 ~/pulse/
-├── bin/        radio バイナリ、radio-run.sh、backup-pulse-db.sh
+├── bin/        radio バイナリと運用スクリプト(6章・10b章・ai.md 2章)
 ├── logs/       launchd の出力・VOICEVOX ログ
 ├── backups/    db/(pg_dump)と episodes/(ミラー)
 ├── voicevox_engine/   VOICEVOX Engine 展開先
@@ -54,14 +58,9 @@ curl -s http://127.0.0.1:11434/api/tags   # 応答があれば OK
 - radio 側のタイムアウトは **`RADIO_OLLAMA_TIMEOUT`(既定 240 秒)**。要約連鎖の
   `SUMMARIZER_TIMEOUT`(既定 60 秒)とは独立で、worker と違って radio には「次回クロールへ
   持ち越し」が無いため長めに取ってある(6章の .env で変更可)
-- **ウォームするのは `OLLAMA_MODEL` の1本だけ**。書籍コーナーの
-  `BOOK_REVIEW_OLLAMA_MODEL`(既定 `gemma4:12b`、7.6GB)は毎回コールドロードを
-  `RADIO_OLLAMA_TIMEOUT` の予算の中で被る。2モデルを同時に常駐させるとメモリを食い合って
-  追い出しが起き、どちらも温まらない可能性があるため意図的に絞っている(book_review の
-  失敗は書籍コーナーだけのスキップで、公開版・私的版のニュースには影響しない)
 - **`RADIO_OLLAMA_TIMEOUT` を上げるときは `RADIO_TIMEOUT`(既定 1 時間)も一緒に見直す**。
-  クラウド2段が同時に落ちた日の LLM 呼び出しは 12〜13 回あり(intro + ニュース8本 +
-  アウトロ + D-26 の再試行 + book_review)、240 秒 × 12 回 = 48 分に VOICEVOX 合成・
+  クラウド2段が同時に落ちた日の LLM 呼び出しは 10 回あり(intro + ニュース8本 +
+  アウトロ)、240 秒 × 10 回 = 最悪 40 分に VOICEVOX 合成・
   ffmpeg・rsync が加わって 1 時間に収まらないことがある。全段 Ollama の日も完走させたい
   なら `RADIO_TIMEOUT=1h30m`〜`2h` が目安(launchd は 04:30 起動、配信は朝なので長く
   取っても実害はない)
@@ -110,11 +109,15 @@ radio は Mac ネイティブで動かす(Docker 不要)。**必要な Go は `.
 
 ```bash
 cd <このリポジトリの checkout>
-goenv install "$(cat .go-version)"   # 未導入のときだけ実行する(導入済みは `goenv versions` で確認)
-goenv rehash                         # shim を張り直す(新しい版を入れた直後)
-go version                           # .go-version と同じ版が出ること
+goenv install "$(cat .go-version)"
+goenv rehash
+go version
 go build -o ~/pulse/bin/radio ./cmd/radio
 ```
+
+- `goenv install` は未導入のときだけ実行する(導入済みの版は `goenv versions` で確認)
+- `goenv rehash` は新しい版を入れた直後に shim を張り直すため
+- `go version` に `.go-version` と同じ版が出ること
 
 リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。
 
@@ -143,7 +146,7 @@ chmod +x ~/pulse/bin/radio-run.sh ~/pulse/bin/backup-pulse-db.sh ~/pulse/bin/ale
 
 radio-run.sh は radio を起こす前に、(a) tailnet プリフライト、(b) VOICEVOX Engine の起動待ち、
 (c) **Ollama モデルの事前ウォーム**(2章、D-46 (2))を行う。いずれも失敗しても radio へ進む
-自己修復の仕掛けで、検知は radio の非ゼロ終了 + SMTP 直送と朝チェック(10b 章)が担う。
+自己修復の仕掛けで、検知は radio の非ゼロ終了 + SMTP 直送が担う(朝チェックは公開フィードだけを見る。10b 章)。
 
 `alert-mail.sh` は radio-run.sh / morning-check.sh が source する SMTP 直送ヘルパー。
 radio が非ゼロ終了した朝は、DB(jobs テーブル)経由の通知に加えて Mac から直接
@@ -157,14 +160,13 @@ radio の stderr を一時ファイルへ複製し、そこから tail する。
 (2026-09-25 実測)。一時ファイルは実行終了時に消える。永続ログは従来どおり
 `~/pulse/logs/radio.{out,err}.log`(launchd 実行分のみ)で、メール本文にもパスが載る。
 
-`~/pulse/.env` を編集(**値はファイルに直接記入。チャット等に貼らない**)。特に注意する4キー:
+`~/pulse/.env` を編集(**値はファイルに直接記入。チャット等に貼らない**)。特に注意する3キー:
 
 | キー | 意味 |
 |---|---|
 | `DATABASE_URL` | Pi の PostgreSQL を **tailnet 越し**に指す(`<pi の MagicDNS 名>:5433`、DB 名 `catchup-feed`)。パスワードは Pi 側 `deploy/.env` の `POSTGRES_PASSWORD` と同じ値。**URL 形式で書く**(radio-run.sh の tailnet プリフライトがここからホスト名を導出する。keyword DSN でも radio は動くが自動再接続が無効になる)。パスワードに `@` 等が入る場合はパーセントエンコードする |
 | `RADIO_RSYNC_DEST` | `user@<pi の MagicDNS 名>:/home/<pi-user>/catchup-feed/episodes`。**Pi のホスト側パス**(pi.md 1章の `EPISODES_DIR` と同じ) |
 | `RADIO_EPISODES_DIR` | `/data/episodes` 固定。DB に記録される **Pi のコンテナ内パス**(compose のマウントが対応を固定)。上と混同しない |
-| `PULSE_PRIVATE_FEED_CHECK_URL` | 朝チェック(10b 章)の私的フィード確認先: `http://<pi の MagicDNS 名>:8081/private/feed.xml`。**既定値は無い**ので、プレースホルダのまま放置すると毎朝「tailnet 監視が無効」のアラートが飛ぶ |
 
 rsync は Tailscale ホスト名経由のみ。公開経路(radio.catchup-feed.com)にファイル転送は通さない。
 
@@ -200,7 +202,7 @@ Host <pi の MagicDNS 名>
 ~/pulse/bin/radio-run.sh -since 2026-07-01T00:00:00+09:00
 ```
 
-成功したら Pi 側で確認: `EPISODES_DIR` に mp3 があり、私的フィード(`http://<pi>:8081/private/feed.xml`)にエピソードが載り、`NOTIFY_ERROR_EMAIL_TO` 宛に新着エピソードのメールが届く(`SMTP_ENABLED=true` のとき。D-29 で通知はメールへ一本化し、D-32 で友人向けメールは廃止した)。
+成功したら Pi 側で確認: `EPISODES_DIR` に mp3 があり、公開フィード(購読中のポッドキャストアプリ、または `https://radio.catchup-feed.com/feeds/<token>/feed.xml`)にエピソードが載り、`NOTIFY_ERROR_EMAIL_TO` 宛に新着エピソードのメールが届く(`SMTP_ENABLED=true` のとき。D-29 で通知はメールへ一本化し、D-32 で友人向けメールは廃止した)。
 
 ## 9. launchd(04:30 実行)+ 自動ウェイク(U-10)
 
@@ -215,7 +217,7 @@ launchctl print gui/$(id -u)/com.pulse.radio | head   # 登録確認
 launchctl kickstart gui/$(id -u)/com.pulse.radio
 ```
 
-失敗時の挙動: リトライしない(plist に KeepAlive を付けていない)。radio が `notify_error` ジョブを積み、Pi の worker が管理者宛メールで通知する(D-29)。tailnet 断のように DB へ到達できない障害では jobs に積めないため、`radio-run.sh` が非ゼロ終了を検知して SMTP 直送でもアラートする(上記 5 章の `alert-mail.sh`)。ログは `~/pulse/logs/radio.{out,err}.log`。
+失敗時の挙動: リトライしない(plist に KeepAlive を付けていない)。radio が `notify_error` ジョブを積み、Pi の worker が管理者宛メールで通知する(D-29)。tailnet 断のように DB へ到達できない障害では jobs に積めないため、`radio-run.sh` が非ゼロ終了を検知して SMTP 直送でもアラートする(6章の `alert-mail.sh`)。ログは `~/pulse/logs/radio.{out,err}.log`。
 
 【ユーザー作業】スリープからの自動ウェイク登録(クラムシェル運用は電源接続時のみ有効。欠番許容なので神経質にならなくてよい):
 
@@ -224,7 +226,7 @@ sudo pmset repeat wakeorpoweron MTWRFSU 04:25:00
 pmset -g sched    # 登録確認
 ```
 
-【Phase 2 注意】transcribe worker(deploy/ai.md)を入れる場合、このウェイクは **02:55 に
+【注意】transcribe worker(deploy/ai.md)を入れる場合、このウェイクは **02:55 に
 置き換える**(pmset の繰り返しウェイクは1本しか持てない。04:30 の radio へは
 transcribe-run.sh の caffeinate ブリッジで繋ぐ)。手順は ai.md 6章。
 
@@ -244,20 +246,20 @@ sed "s/CHANGEME/$(whoami)/g" deploy/launchd/com.pulse.backup.plist \
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pulse.backup.plist
 ```
 
-- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。Pi 側は D-4 により 45 日で消えるが、ミラーには残る。
+- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。**`--delete` を足さない** — 過去の私的版 mp3 の最終退避元を兼ねる(D-50)。Pi 側は D-4 により 45 日で消えるが、ミラーには残る。
 - 月次の実在確認(定常運用): `ls -lt ~/pulse/backups/db | head` で直近の dump があることを見るだけ(1分)。
 - Mac が閉じていた日はバックアップもスキップ(縮退)。Pi の DB は消えていないので翌晩の dump で追いつく。
 
 ## 10b. 朝チェック(D-29: 死活監視)
 
-バックアップの後(05:45)に Mac から2系統を外形チェックし、**異常時のみ**メールで知らせる(`deploy/scripts/morning-check.sh`):
+バックアップの後(05:45)に Mac から**公開フィード**(Cloudflare Tunnel 経由、既定 `https://radio.catchup-feed.com/`)を外形チェックし、**異常時のみ**メールで知らせる(`deploy/scripts/morning-check.sh`)。200/401 を正常とみなす(401 はトークン無しアクセスへの正規応答。スクリプトにフィードトークンを埋め込まないための設計)。「Pi は生きているが配信だけ死んでいる」故障モード(2026-07-22 停電障害の 502)を最大1日遅れで検知する。
 
-1. **公開フィード**(Cloudflare Tunnel 経由、既定 `https://radio.catchup-feed.com/`)— 200/401 を正常とみなす(401 はトークン無しアクセスへの正規応答。スクリプトにフィードトークンを埋め込まないための設計)。「Pi は生きているが配信だけ死んでいる」故障モード(2026-07-22 停電障害の 502)を最大1日遅れで検知する。
-2. **私的フィード**(tailnet 経由 :8081)— 200 のみ正常。tailnet 経路の断を検知する(2026-08-07 障害: Pi のノードキー 180 日失効で Mac→Pi 全断。公開面は生きていたため旧チェックでは7日間気づけなかった、の恒久対策)。チェック先は env `PULSE_PRIVATE_FEED_CHECK_URL` で**必ず指定する**(実ホスト名を資材に持たないため既定値は無い)。**未設定のまま、あるいは `CHANGEME` を含むプレースホルダのまま走ると「tailnet 監視が無効」としてアラートが飛ぶ** — 黙ってスキップすると上記の7日間沈黙が再現するため。
+**tailnet(Mac→Pi)の断は、朝チェックでは分からない**。以前は私的フィード(:8081)の確認が兼ねていたが、D-50 で私的フィードごと廃止した。検知は 04:30 の `radio-run.sh` が引き継ぐ:
 
-2系統は独立に判定し(公開 OK でも私的 NG ならアラート)、メール件名で公開/私的どちらの断かを区別する。
+- プリフライトが DB ホストへの到達を確かめ、届かなければ Tailscale の起動と `tailscale up` を試みる。直ればそのまま放送し、メールは飛ばない(radio ログに `tailnet preflight: recovered` が残る)
+- 直らなければ radio が DB に接続できず非ゼロ終了し、**Mac から SMTP 直送で `[pulse] radio FAILED` のメールが飛ぶ**(tailnet を経由しないので断の最中でも届く。`SMTP_ENABLED=true` が前提)
 
-前提として `~/pulse/.env` の `PULSE_PRIVATE_FEED_CHECK_URL` を**実際の Pi の MagicDNS 名に書き換えておく**(6章の表を参照。`cp` 直後はプレースホルダのままなので、エディタで該当行を編集する。ホスト名は `DATABASE_URL` / `RADIO_RSYNC_DEST` と同じ)。
+検知の範囲は以前より狭い: radio が終わった後に切れた場合は、翌朝の radio まで分からない。03:00 の文字起こしと 05:15 のバックアップの失敗はログに残るだけで、メールは飛ばない。
 
 ```bash
 # 配置(6章の bin/ と同じ流儀。alert-mail.sh は 6章で配置済みならそのままでよい)
@@ -265,11 +267,12 @@ cd <このリポジトリの checkout>
 cp deploy/scripts/morning-check.sh deploy/scripts/alert-mail.sh ~/pulse/bin/
 chmod +x ~/pulse/bin/morning-check.sh ~/pulse/bin/alert-mail.sh
 
-# 手動で1回流して確認(現在正常なら "OK: [public] ... -> 401" と
-# "OK: [private] ... -> 200" が err ログ側に出る)
+# 手動で1回流して確認(正常なら "OK: [public] ... -> 401" と
+# "morning check finished: public OK" が stderr に出る。
+# 異常でも終了コードは常に 0 なので、判定はログの文言で行う)
 ~/pulse/bin/morning-check.sh
-# 疑似異常テスト(存在しないホスト → 公開側 ALERT。SMTP 未設定ならスキップのログ。
-# 私的チェックはこの引数に関係なく実行される)
+# 疑似異常テスト(存在しないホスト → ALERT。SMTP 設定済みなら実際にメールが届く。
+# 未設定ならスキップのログだけ)
 ~/pulse/bin/morning-check.sh https://nonexistent.invalid/
 
 # launchd 登録
@@ -281,218 +284,29 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pulse.morningcheck.p
 - メール送信は `~/pulse/.env` の `SMTP_*` + `NOTIFY_ERROR_EMAIL_TO`(env.mac.example 参照)。`SMTP_ENABLED=false` の間は異常でもログに ALERT を残すだけで送信しない。資格情報は旧システムの msmtp 設定(`~/.msmtprc`)のアプリパスワードを `.env` に転記して `SMTP_ENABLED=true` にする(D-30、2026-07-26 送信テスト済み)。
 - Mac の電源が入らなかった日はチェックもスキップ(縮退)。スリープ中に 05:45 を跨いだ日は launchd(StartCalendarInterval)の仕様で復帰時に1回遅延実行される。チェック内容は実行時刻に依存しないので、遅延実行でもそのまま有効。外部監視 SaaS は使わない(ゼロ円)。
 
----
-
-以下は Phase 2 の追加分(Phase 2 設計書 §3・§6。設計書は親ディレクトリ側で管理しており、
-**本リポジトリには含まれない**)。transcribe worker の導入は別ドキュメント **deploy/ai.md**。
-
-## 11. Ollama モデル追加(Phase 2、D-12)
-
-壁打ちと embedding のモデルを足す。**既存の qwen2.5:7b は要約フォールバック用に残す**(消さない):
-
-```bash
-ollama pull gemma4:12b     # 壁打ち用(7.6GB)。Open WebUI の既定モデルにする
-ollama pull bge-m3         # embedding 用(1024次元)。book_chunks の vector(1024) と対で確定済み
-ollama list                # qwen2.5:7b / gemma4:12b / bge-m3 が並ぶこと
-```
-
-- 品質が欲しい壁打ちだけ qwen3.6:27b を使う2段構えも可(D-12)。その場合も pull するだけ。
-  メモリを大きく食うので**単独起動**(他モデルと同時にロードしない)が前提
-- **embedding モデルの変更は重い**: Open WebUI 側の全文書再インデックスと book_chunks の
-  再生成(書籍の再取り込み)を伴う。書籍を投入し始める前にモデルが確定していること(D-12 で充足)
-
-## 12. Open WebUI(U-22)— 壁打ち UI
-
-書籍 PDF の壁打ち(§6)の UI。Mac 上の Docker 1コンテナで動かし、スマホからは
-Tailscale 経由で PWA として使う(Mac が開いている時間帯のみ使える、で許容)。
-
-書籍・壁打ちログは私的データ(C-12)なので、**テレメトリを無効化して導入し、
-リスナーは localhost に限定して tailnet 経由でだけ**開ける(LAN・インターネットに出さない)。
-
-### 12.1 Docker(未導入の場合)
-
-```bash
-brew install --cask docker    # Docker Desktop(個人利用は無料)。初回は GUI を一度起動する
-docker version                # Client/Server 両方出れば OK
-```
-
-### 12.2 コンテナ起動
-
-```bash
-docker run -d --name open-webui --restart unless-stopped \
-  -p 127.0.0.1:31337:8080 \
-  -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
-  -e ENABLE_OPENAI_API=false \
-  -e SCARF_NO_ANALYTICS=true \
-  -e DO_NOT_TRACK=true \
-  -e ANONYMIZED_TELEMETRY=false \
-  -v open-webui:/app/backend/data \
-  ghcr.io/open-webui/open-webui:main
-```
-
-- `-p 127.0.0.1:31337:8080`: **localhost バインドが分離の要**。LAN には出ない。外に見せるのは
-  次節の tailscale serve だけ(pi.md 5章の「設定で分離を保証する」と同じ考え方)
-- `OLLAMA_BASE_URL`: コンテナから Mac ホストの Ollama(2章)へ。macOS の Docker Desktop では
-  `host.docker.internal` がそのまま解決される
-- `ENABLE_OPENAI_API=false`: 外部 API 接続を切る(ゼロ円・C-12。使うのはローカル Ollama のみ)
-- `SCARF_NO_ANALYTICS` / `DO_NOT_TRACK` / `ANONYMIZED_TELEMETRY`: **テレメトリ無効化(C-12 の必須条件)**
-- データ(アカウント・チャット履歴・アップロード文書)は Docker ボリューム `open-webui` に残る。
-  更新は `docker pull ghcr.io/open-webui/open-webui:main` → `docker rm -f open-webui` → 同じ run コマンド(冪等)
-- `:main` は動くタグ(pull のたびに中身が変わる)。挙動を安定させたければ、導入時点の最新
-  リリースを確認して**バージョン固定タグ(例 `:v0.x.y`)の利用を検討**し、更新は自分の
-  タイミングでタグを上げる(壊れて困るのは壁打ちだけなので :main 追従でも許容範囲)
-
-### 12.3 初期設定(ブラウザ)
-
-1. Mac で http://127.0.0.1:31337 を開き、管理者アカウントを作成(ローカル保存。外部サービス登録ではない)
-2. 既定モデル: 管理者パネル → 設定 → モデルで **gemma4:12b** を既定にする(11章で pull 済みのものが並ぶ)
-3. **embedding を bge-m3 に変更**(書籍を1冊でも入れる前に必ず):
-   管理者パネル → 設定 → **ドキュメント** → 「埋め込みモデルエンジン」を **Ollama**、
-   モデル名を **bge-m3** にして保存(UI の文言はバージョンで多少変わる。「Documents /
-   Embedding Model Engine」に相当する画面を探す)。
-   既に文書を入れた後で変えた場合は、同画面の再インデックス操作(または文書の入れ直し)が必要
-
-### 12.4 スマホから使う(Tailscale 経由 PWA)
-
-```bash
-tailscale serve --bg 31337     # https://<Mac名>.<tailnet>.ts.net → 127.0.0.1:31337
-tailscale serve status        # 設定は再起動後も保持される
-```
-
-- tailscale serve が ts.net の正規 TLS 証明書で HTTPS 終端する。**PWA(ホーム画面追加)は
-  HTTPS が前提**なのでこの経路を使う(3章の Ollama は TCP フォワードだったが、こちらは HTTPS プロキシ)
-- スマホ(Tailscale アプリ導入済み)のブラウザで `https://<Mac名>.<tailnet>.ts.net` を開き、
-  共有メニュー →「ホーム画面に追加」で PWA 化
-- 到達できるのは tailnet 参加デバイスのみ。Cloudflare Tunnel には**載せない**(私的データ、C-5/C-12 と同じ分界)
-
-### 12.5 pgvector の確認(U-24、Pi 側)
-
-compose の postgres は `pgvector/pgvector:pg18` イメージなので拡張は同梱済み。
-`CREATE EXTENSION vector` 自体は書籍 RAG のマイグレーションが自動適用する予定のため、
-ここでは手動確認だけ(Pi 上で):
-
-```bash
-# 拡張が「利用可能」なこと(イメージ確認。installed_version はマイグレーション前は空で正常)
-docker exec -it catchup-feed-postgres psql -U catchup-feed -c \
-  "SELECT name, default_version, installed_version FROM pg_available_extensions WHERE name='vector';"
-```
-
-### 12.6 書籍検索 Tool の登録(A-23、書籍 RAG との接続)
-
-壁打ち中の LLM が Pi の book_chunks を検索できるようにする Tool は
-catchup-feed-ai リポジトリの `openwebui/book_search_tool.py`。
-登録・Valves 設定・モデルへの有効化手順は同リポジトリ README の
-「Open WebUI への Tool 登録手順」を正とする。要点のみ:
-
-- Workspace → Tools に貼り付けて Save(依存はフロントマターで自動導入)
-- Valves の `DATABASE_URL` に `~/pulse/.env` と同じ DSN を設定(コンテナから Pi の
-  tailnet アドレスへは Docker Desktop 経由で追加設定なしに届く)
-- `OLLAMA_HOST` は既定 `http://host.docker.internal:11434`(2章の Ollama)のままでよい
-- C-12: Tool の通信先はローカル Ollama と Pi の Postgres のみ
-
----
-
-以下は Phase 3 の追加分(Phase 3 設計書 §3・§7。設計書は親ディレクトリ側で管理しており、
-**本リポジトリには含まれない**)。
-
-## 13. 学習ループ(Phase 3)
-
-**新しい launchd・cron・常駐物はない**。9章で登録済みの radio バッチ(04:30)に
-学習ループが同居し、同じランで毎朝、私的エピソード(news + 復習クイズ +
-book_review)を生成して私的フィードに載せる。公開エピソードの構成・尺・通知と
-友人の体験は一切変わらない(§12-1)。Mac が閉じている日は公開版と同様に欠番
-(従来どおりの縮退)。
-
-### 13.1 env(すべて任意)
-
-追加の env なしで既定値のまま動く。調整したい場合だけ env.mac.example の
-「学習ループ / 復習クイズ」「書籍レビュー」節から使うキーを `~/pulse/.env` に写す。
-
-**`QUIZ_PROMPT_SUMMARY_CHARS`(既定 150 文字)は放送継続のための上限なので、安易に
-上げない**(D-46 (1))。アウトロには復習クイズの生成指示が相乗りしており(D-19)、
-ここに渡す要約の長さ × 当日の記事数がそのままアウトロプロンプトのトークン数になる。
-要約を丸ごと渡していた旧実装では8記事日に約 8,900 トークンへ膨らみ、Groq 無料枠の
-TPM 8,000(D-41 で 12,000 から減った)を1リクエストで超えて `413 Request too large`
-で拒否された(2026-09-25 欠番)。**413 は 429 と違って待っても通らない**ため、
-プロンプトを小さく保つことが唯一の対策である。上げる前に
-`internal/script/outrobudget_test.go` のトークン見積りで確認すること。
-クイズの素材が短くなる代わりに放送が続く、という優先順位(縮退許容)。
-
-**候補に出す記事は絞らない**(当日の全記事を渡す)。放送順は `plan.Plan()` が
-カテゴリのスラッグ辞書順に並べ替えた結果なので、先頭N件に絞ると後ろのコーナーが
-構造的に一度も学習項目にならない。
-
-`RADIO_MAX_ARTICLES` を既定 8 から大きく上げた日は、候補一覧が文字数予算を超えた分
-だけ要約上限が自動で縮み、radio ログに
-`outro quiz summaries shortened to fit the prompt budget` の WARN が出る。出たら
-記事数か要約長の設定を見直す合図(通常運転では出ない)。
-
-**さらに極端な記事数では、クイズ相乗りセクション自体を省いて放送を優先する**
-(`outro quiz section omitted: ...` の WARN)。最小の要約長(40文字)でも予算に
-収まらない日 — タイトルとラベルだけで予算を食い潰す水準 — が対象で、当日の学習項目は
-生成されないが**放送は出る**(§5.2 と同じ「クイズなし」への縮退)。巨大なプロンプトを
-投げて Groq の `413` を踏み、エピソードごと落とす(= 2026-09-25 の欠番と同じ失敗
-モード)のを避けるための縮退である。この WARN が出たら `RADIO_MAX_ARTICLES` を
-戻すこと。
-**`QUIZ_LADDER_DAYS` だけは Pi 側の .env(env.pi.example の学習ループ節)と
-一致必須**(server の採点 API と radio の自動解決が同じ遷移ラダーを共有するため)。
-それ以外のキーは Mac 側だけで完結する。
-
-### 13.2 私的フィードへの購読切り替え【ユーザー作業】(§3)
-
-クイズ・書籍入りのエピソードは私的フィードにしか載らない。本人のポッドキャスト
-アプリの購読を、公開フィード(トークン URL)から私的フィードへ切り替える:
-
-1. スマホの Tailscale アプリが接続中であることを確認(Phase 2 の Open WebUI
-   PWA(12.4)で tailnet 参加済み。追加のセットアップは不要)
-2. ポッドキャストアプリに購読を追加:
-   ```
-   http://<pi の MagicDNS 名>:8081/private/feed.xml
-   ```
-   pi.md 7章の私的フィード動作確認と同じ URL(MagicDNS 名の代わりに Pi の
-   tailnet IP でもよい)。トークンは不要 — tailnet 参加そのものが認証(C-5)で、
-   compose がこのリスナーを tailnet アドレスにしかバインドしないため、
-   公開経路(Cloudflare Tunnel)には構造上存在しない(pi.md 5章)
-3. **フィード取得を端末側で行うアプリを使う**こと。Overcast のようにサービス側
-   サーバーがフィードを取得するアプリは tailnet に届かず購読できない
-   (Phase 1 の購読検証で判明した既知の注意)
-4. 公開フィード側の購読は外してよい。**本人の公開フィードトークンは失効させず
-   残してよい** — 友人視点(公開版がどう聴こえるか)の確認用に使える
-
-切り替え後の見え方: 毎朝、同タイトルのエピソードが1件だけ並ぶ(公開/私的ペアは
-私的版に畳まれ、私的版が生成されなかった日は公開版がそのまま載る)。Tailscale が
-切断されているとフィード更新は一時的に失敗するが、再接続後の次回リフレッシュで戻る。
-
-### 13.3 書籍レビュー(book_review)
-
-- 対象書籍の指定はダッシュボードの `/learning/books` から **activate** する(D-20)。
-  同時に進行するのは最大1冊。activate 中の書籍がない日は book_review なしの構成
-  (news+quiz)になるだけで異常ではない
-- モデルは 11章で pull 済みの **gemma4:12b** をそのまま使う
-  (`BOOK_REVIEW_OLLAMA_MODEL` で変更可)。書籍は私的データのため生成は
-  **ローカル Ollama 限定**で、クラウド API には乗らない(C-12)
-- Ollama 不調・生成失敗の日は book_review だけスキップされ、翌日カーソル位置から
-  再開する(縮退)。復旧操作は不要
-
-### 13.4 採点フロー
-
-- 私的版ショーノートの採点ページリンク(`RADIO_LEARNING_URL`、既定
-  `https://pulse.catchup-feed.com/learning`)からダッシュボードを開き、出題項目を
-  ○(覚えていた)/△(あやふや)/×(忘れていた)で採点する
-- 採点は任意。未採点の出題は 48h(`QUIZ_AUTO_RESOLVE_AFTER`)経過で「覚えていた」
-  相当として自動前進する(D-17)。採点しない日があってもキューは自然に流れる
-
 ## 停止・解除(参考)
 
 ```bash
 launchctl bootout gui/$(id -u)/com.pulse.radio
 launchctl bootout gui/$(id -u)/com.pulse.backup
-launchctl bootout gui/$(id -u)/com.pulse.transcribe   # Phase 2(ai.md)を入れている場合
+launchctl bootout gui/$(id -u)/com.pulse.morningcheck
+launchctl bootout gui/$(id -u)/com.pulse.transcribe
 sudo pmset repeat cancel
-# Open WebUI(12章)を入れている場合は次の2行を**両方**実行する(&& で繋がない:
-# コンテナが既に無くて docker rm が失敗しても、HTTPS 公開の解除は必ず行う)
+```
+
+`com.pulse.transcribe` は ai.md を入れている場合だけ。
+
+Open WebUI(書籍の壁打ち UI。D-50 で廃止し、導入手順も削除した)が残っている Mac だけ、次の2行を**両方**実行する。
+コンテナが既に無くて1行目が失敗しても、2行目(HTTPS 公開の解除)は必ず行う:
+
+```bash
 docker rm -f open-webui
 tailscale serve --https=443 off
-# (`tailscale serve reset` は 3章の Ollama TCP フォワードまで消えるので使わない)
-tailscale serve status   # 解除後の確認: Ollama の TCP 11434 だけが残っているのが正
+```
+
+**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。解除後に次で確かめ、
+Ollama の TCP 11434 だけが残っているのが正しい:
+
+```bash
+tailscale serve status
 ```

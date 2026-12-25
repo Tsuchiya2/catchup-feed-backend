@@ -1,4 +1,4 @@
-# Pi 5 セットアップ手順(catchup-feed Phase 1)
+# Pi 5 セットアップ手順(catchup-feed)
 
 対象: Raspberry Pi 5(常時稼働)。server + worker + PostgreSQL 18 + mp3 アーカイブを載せる(設計書 §3)。
 
@@ -27,11 +27,6 @@ mkdir -p ~/catchup-feed/episodes
 #   - setgid(2xxx)により Mac からの rsync で置かれるファイルも gid 10001 を継承する
 sudo chgrp 10001 ~/catchup-feed/episodes
 sudo chmod 2775 ~/catchup-feed/episodes
-
-# 書籍 PDF の置き場(D-25)。server がアップロード保存・削除で読み書きする
-mkdir -p ~/catchup-feed/books
-sudo chgrp 10001 ~/catchup-feed/books
-sudo chmod 2775 ~/catchup-feed/books
 ```
 
 ## 2. リポジトリ配置と .env 作成
@@ -50,7 +45,6 @@ chmod 600 deploy/.env
 |---|---|
 | `TAILNET_IP` | `tailscale ip -4` の出力 |
 | `EPISODES_DIR` | `/home/<pi-user>/catchup-feed/episodes`(1章で作った絶対パス) |
-| `BOOKS_DIR` | `/home/<pi-user>/catchup-feed/books`(1章で作った絶対パス、D-25) |
 | `POSTGRES_PASSWORD` | `openssl rand -base64 24` |
 | `JWT_SECRET` | `openssl rand -base64 48`(U-3) |
 | `ADMIN_PASSWORD_HASH` | `make admin-hash` の出力。**`$` は `$$` にエスケープ**(U-3) |
@@ -201,11 +195,11 @@ catchup-feed が公開するのは `radio.catchup-feed.com` → `127.0.0.1:8090`
    なので詐称の懸念はない。**Tunnel をやめて server を直接公開する構成に
    変える場合は false に戻す**(XFF をクライアントが自由に詐称できるため)。
 
-### 公開/私的の分離が設定で保証される理由(必ず理解してから公開する)
+### 公開面の最小化が設定で保証される理由(必ず理解してから公開する)
 
-- Tunnel が繋がる先は `127.0.0.1:8090` = server の**公開リスナーのみ**。ここには `/feeds/{token}/*`(トークン認証)、`/auth/token`、JWT 必須の管理 API しか載っていない。
-- 私的フィード(`/private/*`)は**別リスナー**で、compose がホスト側 `${TAILNET_IP}:8081` にしか公開しない。LAN にもインターネットにも出ない(C-5: 物理境界が認証)。
-- したがって「Tunnel の設定ミスで私的フィードが漏れる」経路が構造上存在しない。漏れうる唯一の設定ミスは compose の ports を書き換えることだけ。
+- Tunnel が繋がる先は `127.0.0.1:8090` = server の**公開リスナーのみ**。ここには `/feeds/{token}/*`(トークン認証)、`/auth/token`、JWT 必須の管理 API(ほかに `/health` などの生存確認と `/swagger/`)しか載っていない。
+- server のポートは `127.0.0.1` にしかバインドしないので、LAN や tailnet から直接は届かない。tailnet に開くのは PostgreSQL(`${TAILNET_IP}:5433`)だけで、これは Mac の radio / 文字起こしが使う。
+- 配信するフィードは公開版1本だけ(D-50 で私的フィードと `:8081` のリスナーは廃止)。過去の私的エピソードの行と mp3 が残っていても、公開ルートは `feed_kind = 'public'` の行しか返さず、私的エピソードの ID を指定しても 404 になる。
 
 ## 6. Mac からの rsync / ssh 受け入れ
 
@@ -234,14 +228,11 @@ docker logs catchup-feed-worker --since 10m
 
 # 公開フィード(トークン発行後、tailnet 外 = スマホのモバイル回線から)
 #   https://radio.catchup-feed.com/feeds/<token>/feed.xml → 200
-#   https://radio.catchup-feed.com/private/feed.xml       → 401(分離の検証)
-#     ※ 401 は「認証付きで公開されている」わけではない。公開リスナーに
-#       /private ルートは存在せず、デフォルトの JWT 保護ハンドラ("/")に
-#       落ちて 401 になるだけ。私的フィード実体は tailnet 側リスナーのみ。
-#   https://radio.catchup-feed.com/feeds/deadbeef/feed.xml → 401/404(無効トークン)
+#   https://radio.catchup-feed.com/feeds/deadbeef/feed.xml → 404(無効トークン)
 
-# 私的フィード(tailnet 内から)
-curl -s http://<pi の MagicDNS 名>:8081/private/feed.xml
+# 公開しているポートの確認
+docker port catchup-feed-server      # 8080/tcp -> 127.0.0.1:8090 の1行だけ
+docker port catchup-feed-postgres    # 127.0.0.1:5433 と <TAILNET_IP>:5433 の2行だけ
 ```
 
 エピソードが載るのは Mac 側(mac.md)が動いた翌朝から。日次フロー(§3.3、コードで確認済みの順序): radio が rsync で mp3 を置く → **成功後に** episodes/segments を INSERT → jobs に `regenerate_feed`(現実装ではフィードは毎リクエスト生成のため no-op)と `notify_episode` を積む → worker が通知。フィードに「実体のない mp3」が載る瞬間はない。
@@ -327,15 +318,12 @@ compose.pi.yml が単体で完結していた構成(`docker compose -f deploy/co
 cd ~/catchup-feed/catchup-feed-backend
 
 # 0) pgvector ピン(0.8.5)がダウングレードにならないことの事前確認(停止前に実行)。
-#    0.8.5 以下なら安全。超えていたら compose.yml のピンを実バージョンに合わせてから進む
+#    0.8.5 以下なら安全。超えていたら compose.yml のピンを実バージョンに合わせてから進む。
+#    (D-50 以降、server は vector 拡張を作らない。新しい DB では 0 行が正常)
 docker exec catchup-feed-postgres psql -U catchup-feed -d catchup-feed \
   -c "select extversion from pg_extension where extname='vector';"
 
-# 1) 旧構成のまま停止(git pull の前に行う。pull 後の compose.pi.yml は
-#    override 専用になり単体では -f 指定できないため。pull を先にしてしまった
-#    場合は代わりに `docker compose -p catchup-feed down` でプロジェクト名指定で落とす。
-#    それも :? の補間エラーで失敗する場合は、compose ファイルの無いディレクトリに
-#    cd してから同コマンドを実行する(ラベルベースで停止できる)
+# 1) 旧構成のまま停止(git pull の前に行う。理由はブロックの下)
 docker compose -f deploy/compose.pi.yml down
 
 # 2) 取り込み
@@ -357,7 +345,12 @@ sudo systemctl restart pulse.service
 systemctl status pulse.service   # active (exited) なら正常
 ```
 
-切替後の動作確認は 7 章と同じ(health・公開フィード・私的フィード・worker ログ)。
+1) を `git pull` の前に行うのは、pull 後の compose.pi.yml が override 専用になり、単体では `-f` 指定できないため。
+pull を先にしてしまった場合は、代わりに `docker compose -p catchup-feed down` でプロジェクト名を指定して落とす。
+それも `:?` の補間エラーで失敗する場合は、compose ファイルの無いディレクトリに cd してから同じコマンドを実行する
+(ラベルベースで停止できる)。
+
+切替後の動作確認は 7 章と同じ(health・公開フィード・worker ログ)。
 
 ## 11. 運用 Tips
 

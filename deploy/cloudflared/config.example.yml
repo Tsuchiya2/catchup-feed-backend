@@ -13,18 +13,14 @@
 # Pi 上のローカル ingress は陳腐化しており、そのまま config ファイル運用へ戻すと
 # フィード配信が 404 に落ちる)。
 #
-# 公開してよいルートの確認(§5.1 / C-5):
+# 公開してよいルートの確認(§5.1):
 #   radio.catchup-feed.com → pulse server の「公開リスナー」(127.0.0.1:8090)。
 #   このリスナーが提供するのは
 #     - GET  /feeds/{token}/feed.xml, /feeds/{token}/episodes/{id}.mp3(トークン認証)
 #     - POST /auth/token(ダッシュボードログイン)
-#     - /sources /articles /subscribers /tokens /access-logs(JWT 必須の管理 API)
-#   のみ。私的フィード(/private/*)は別リスナー(TAILNET_IP:8081)であり、
-#   127.0.0.1:8090 には存在しない = Tunnel には構造上載らない。
-#   検証: curl https://radio.catchup-feed.com/private/feed.xml → 401 であること。
-#   (401 は「認証付きで公開されている」の意味ではない。公開リスナーに
-#    /private ルートは存在せず、デフォルトの JWT 保護ハンドラ("/")に
-#    落ちて 401 が返るだけ。)
+#     - /sources /articles /subscribers /tokens /access-logs /viewers(JWT 必須の管理 API)
+#   のみ(ほかに /health などの生存確認と /swagger/)。フィードは公開版1本だけで、
+#   過去の私的エピソードの行が DB に残っていても、このルートからは 404 になる(D-50)。
 
 tunnel: <既存トンネルの UUID をそのまま>
 credentials-file: <既存の credentials ファイルパスをそのまま>

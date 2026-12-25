@@ -13,9 +13,9 @@
 # この形に揃えてある。詳細な手順は deploy/pi.md。
 #
 # ここに置くのは「Pi と開発 Mac で意図的に違えている差分」だけ:
-#   - postgres / server のポートを ${TAILNET_IP} にも追加バインド
+#   - postgres のポートを ${TAILNET_IP} にも追加バインド
 #     (compose のマージで ports は追記される。ベースの 127.0.0.1 バインドは残る)
-#   - EPISODES_DIR / BOOKS_DIR を :? で必須化し、ホスト側絶対パスを要求
+#   - EPISODES_DIR を :? で必須化し、ホスト側絶対パスを要求
 #     (同じコンテナ内ターゲットへのマウントは override が勝つ)
 # サービス構成・環境変数・healthcheck はベース compose.yml が正。
 # Pi 固有の運用値(ポート番号・パス・秘密値)は deploy/.env が持つ。
@@ -31,9 +31,8 @@
 #
 # ポート公開の設計(公開面の最小化):
 #   - 公開リスナー(:8080)→ 127.0.0.1:${API_PORT} のみ。外へは Cloudflare Tunnel 経由
-#   - 私的リスナー(:8081)→ ${TAILNET_IP}:8081 のみ。tailnet 外・LAN には出ない(C-5)
 #   - PostgreSQL(:5432) → 127.0.0.1 と ${TAILNET_IP} の 5433。radio(Mac)が tailnet 越しに接続
-#   ホスト側ポート 8090 / 8081 / 5433 は初代(8080 / 9091 / 5432)と衝突しない値として選んだ
+#   ホスト側ポート 8090 / 5433 は初代(8080 / 5432)と衝突しない値として選んだ
 #   (共存期の名残。初代停止後も値は変えていない)。
 #
 # TAILNET_IP へのバインドは tailscaled が IP を持った後でないと失敗する。
@@ -50,13 +49,9 @@ services:
       - "${TAILNET_IP:?set TAILNET_IP in deploy/.env (tailscale ip -4)}:${POSTGRES_PORT:-5433}:5432"
 
   server:
-    ports:
-      # 私的リスナー(C-5)。tailnet にのみ限定公開
-      - "${TAILNET_IP}:8081:8081"
     volumes:
-      # Pi ではホスト側絶対パスを必須にする(ベースの ./data/* 既定を上書き)
+      # Pi ではホスト側絶対パスを必須にする(ベースの ./data/episodes 既定を上書き)
       - ${EPISODES_DIR:?set EPISODES_DIR in deploy/.env}:/data/episodes:ro
-      - ${BOOKS_DIR:?set BOOKS_DIR in deploy/.env}:/data/books
 
   worker:
     volumes:

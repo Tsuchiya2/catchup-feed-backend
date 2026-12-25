@@ -1,7 +1,7 @@
 # pulse スタックのブート時起動を保証する oneshot ユニット(D-28: 復電後の自己復旧)。
 #
 # なぜ restart: unless-stopped だけでは足りないか:
-#   compose.pi.yml は私的リスナーと PostgreSQL を Tailscale IP(TAILNET_IP)に
+#   compose.pi.yml は PostgreSQL を Tailscale IP(TAILNET_IP)に
 #   バインドする。ブート直後は tailscaled がまだ IP を持っておらずバインドに
 #   失敗し得るが、Docker の再起動ポリシーは「一度も起動に成功していない
 #   コンテナ」を再試行しない。このユニットが tailscaled 起動後に compose を

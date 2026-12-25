@@ -91,13 +91,10 @@ crontab -e          # 見つかった場合のみ、該当行を削除または�
 #    (旧 unit の WorkingDirectory は pulse の親ディレクトリと同一だった。8章「地雷」)
 systemctl cat catchup-feed.service
 
-# 2) 自動起動を止める。**--now は付けない** — 旧 unit の ExecStop は `docker compose down` で、
-#    WorkingDirectory 次第で稼働中の pulse を落とし得る。旧スタックの停止はこの章の冒頭で
-#    プロジェクト名を明示して済ませており、unit 経由で stop させる必要はない
+# 2) 自動起動を止める。--now は付けない(理由はブロックの下)
 sudo systemctl disable catchup-feed.service
 
-# 3) failed 記録を消してから unit ファイルを削除する(逆順だとアンロード済みで
-#    `Unit not loaded` を返す systemd 版がある。引数なしの systemctl reset-failed でもよい)
+# 3) failed 記録を消してから unit ファイルを削除する(順番の理由はブロックの下)
 sudo systemctl reset-failed catchup-feed.service
 sudo rm /etc/systemd/system/catchup-feed.service
 sudo systemctl daemon-reload
@@ -105,6 +102,9 @@ sudo systemctl daemon-reload
 systemctl --failed            # catchup 系が残っていないこと
 systemctl is-system-running   # degraded なら --failed の unit 名まで見る(OS 由来の常連は pi.md 参照)
 ```
+
+- 2) で **`--now` を付けない**のは、旧 unit の ExecStop が `docker compose down` で、WorkingDirectory 次第で稼働中の pulse を落とし得るため。旧スタックの停止はこの章の冒頭でプロジェクト名を明示して済ませており、unit 経由で stop させる必要はない
+- 3) を逆順にすると、アンロード済みで `Unit not loaded` を返す systemd 版がある。引数なしの `systemctl reset-failed` でもよい
 
 実例(2026-08-15 の棚卸しで判明): 旧 unit は D-28 (3) に従って 2026-07-26 に `disable` 済みだったが `reset-failed` を打っていなかったため、**2026-07-23 のブート時の起動失敗記録が 2026-08-15 まで3週間残置**し、`systemctl is-system-running` が `degraded` を返し続けていた。unit 自体は起動しないので実害はないが、この状態だと**本物の障害が `systemctl --failed` の一覧に埋もれる**。
 
@@ -155,7 +155,7 @@ curl -sI https://pulse.catchup-feed.com/ | grep -i content-security-policy
 # 2) フィードの絶対 URL 生成に使っている値(Pi 側)
 docker exec catchup-feed-server printenv FEED_PUBLIC_BASE_URL
 
-# 3) ブラウザ由来で許可しているオリジン(`catchup.` が居ないことの直接証拠)
+# 3) ブラウザ由来で許可しているオリジン(catchup. が居ないことの直接証拠)
 docker exec catchup-feed-server printenv CORS_ALLOWED_ORIGINS
 ```
 
@@ -182,9 +182,9 @@ docker exec catchup-feed-server printenv CORS_ALLOWED_ORIGINS
 > 初代のチェックアウトも撤去済み。
 >
 > **`rm -rf ~/catchup-feed` を打たないこと。** `~/catchup-feed` は現在 **pulse の親ディレクトリ**で、
-> 配下に `catchup-feed-backend/`・`episodes/`(mp3 アーカイブ)・`books/`(書籍 PDF)・
+> 配下に `catchup-feed-backend/`・`episodes/`(mp3 アーカイブ)・`books/`(過去の書籍 PDF)・
 > `catchup-feed-backend/deploy/.env`(`POSTGRES_PASSWORD` / `JWT_SECRET` / API キー)がある。
-> **`.env` は `backup-pulse-db.sh` のミラー対象(db / episodes / books)に入っていないため復旧手段がない。**
+> **`.env` は `backup-pulse-db.sh` の対象(db / episodes)に入っていないため復旧手段がない。**
 > 初代のチェックアウトも**このパスに置かれていた**(8章「地雷」)ので、「旧リポジトリの実パスに
 > 読み替える」ことはできない — 読み替え先が存在しない。
 
