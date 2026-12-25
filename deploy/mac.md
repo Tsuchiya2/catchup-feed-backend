@@ -7,6 +7,8 @@ Mac が閉じている・電源が無い日はエピソード欠番で**正常**
 
 **Tailscale アプリの設定で「ログイン時に起動」(Launch Tailscale at login)がオンになっていることを確認する** — オフのまま Mac を再起動すると tailnet が切れたままになり、03:00 の文字起こしが失敗する(2026-12-25 に発生。04:30 の radio はプリフライトが Tailscale を起こすが、文字起こしにその仕掛けは無い)。
 
+コマンドのブロックには `#` のコメントが入っている。対話 zsh の既定では `#` 以降もコメント扱いされず**実行対象になる**ので、貼る前に一度 `setopt interactivecomments` を実行しておく(`~/.zshrc` に書けば以後は不要)。
+
 ディレクトリ規約(以下この配置を前提にする):
 
 ```text
@@ -107,11 +109,15 @@ radio は Mac ネイティブで動かす(Docker 不要)。**必要な Go は `.
 
 ```bash
 cd <このリポジトリの checkout>
-goenv install "$(cat .go-version)"   # 未導入のときだけ実行する(導入済みは `goenv versions` で確認)
-goenv rehash                         # shim を張り直す(新しい版を入れた直後)
-go version                           # .go-version と同じ版が出ること
+goenv install "$(cat .go-version)"
+goenv rehash
+go version
 go build -o ~/pulse/bin/radio ./cmd/radio
 ```
+
+- `goenv install` は未導入のときだけ実行する(導入済みの版は `goenv versions` で確認)
+- `goenv rehash` は新しい版を入れた直後に shim を張り直すため
+- `go version` に `.go-version` と同じ版が出ること
 
 リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。
 
@@ -283,13 +289,24 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pulse.morningcheck.p
 ```bash
 launchctl bootout gui/$(id -u)/com.pulse.radio
 launchctl bootout gui/$(id -u)/com.pulse.backup
-launchctl bootout gui/$(id -u)/com.pulse.transcribe   # ai.md を入れている場合
+launchctl bootout gui/$(id -u)/com.pulse.morningcheck
+launchctl bootout gui/$(id -u)/com.pulse.transcribe
 sudo pmset repeat cancel
-# Open WebUI(書籍の壁打ち UI。D-50 で廃止し導入手順も削除)が残っている Mac だけ、
-# 次の2行を**両方**実行する(&& で繋がない: コンテナが既に無くて docker rm が
-# 失敗しても、HTTPS 公開の解除は必ず行う)
+```
+
+`com.pulse.transcribe` は ai.md を入れている場合だけ。
+
+Open WebUI(書籍の壁打ち UI。D-50 で廃止し、導入手順も削除した)が残っている Mac だけ、次の2行を**両方**実行する。
+コンテナが既に無くて1行目が失敗しても、2行目(HTTPS 公開の解除)は必ず行う:
+
+```bash
 docker rm -f open-webui
 tailscale serve --https=443 off
-# (`tailscale serve reset` は 3章の Ollama TCP フォワードまで消えるので使わない)
-tailscale serve status   # 解除後の確認: Ollama の TCP 11434 だけが残っているのが正
+```
+
+**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。解除後に次で確かめ、
+Ollama の TCP 11434 だけが残っているのが正しい:
+
+```bash
+tailscale serve status
 ```

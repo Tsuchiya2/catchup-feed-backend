@@ -323,11 +323,7 @@ cd ~/catchup-feed/catchup-feed-backend
 docker exec catchup-feed-postgres psql -U catchup-feed -d catchup-feed \
   -c "select extversion from pg_extension where extname='vector';"
 
-# 1) 旧構成のまま停止(git pull の前に行う。pull 後の compose.pi.yml は
-#    override 専用になり単体では -f 指定できないため。pull を先にしてしまった
-#    場合は代わりに `docker compose -p catchup-feed down` でプロジェクト名指定で落とす。
-#    それも :? の補間エラーで失敗する場合は、compose ファイルの無いディレクトリに
-#    cd してから同コマンドを実行する(ラベルベースで停止できる)
+# 1) 旧構成のまま停止(git pull の前に行う。理由はブロックの下)
 docker compose -f deploy/compose.pi.yml down
 
 # 2) 取り込み
@@ -348,6 +344,11 @@ systemctl cat pulse.service | grep -E 'WorkingDirectory|ExecStart'   # 目視確
 sudo systemctl restart pulse.service
 systemctl status pulse.service   # active (exited) なら正常
 ```
+
+1) を `git pull` の前に行うのは、pull 後の compose.pi.yml が override 専用になり、単体では `-f` 指定できないため。
+pull を先にしてしまった場合は、代わりに `docker compose -p catchup-feed down` でプロジェクト名を指定して落とす。
+それも `:?` の補間エラーで失敗する場合は、compose ファイルの無いディレクトリに cd してから同じコマンドを実行する
+(ラベルベースで停止できる)。
 
 切替後の動作確認は 7 章と同じ(health・公開フィード・worker ログ)。
 

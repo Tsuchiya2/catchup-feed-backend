@@ -67,7 +67,6 @@ catchup-feed-backend/
 |---|---|
 | `README.md` | 概要・アーキテクチャ・セットアップ・環境変数一覧 |
 | `CLAUDE.md` | AI エージェント向けのリポジトリ固有ルール |
-| `CHANGELOG.md` | 変更履歴 |
 | `compose.yml` | 開発・本番共通のベース定義(`postgres` / `server` / `worker`)。本番 Pi では `deploy/compose.pi.yml` を override で重ねる |
 | `Dockerfile` | 4 ステージ(`deps` → `dev` / `build` → Alpine ランタイム。ランタイムはダイジェスト固定) |
 | `Makefile` | 開発タスク。CI と同じコマンドをローカルから実行できる |

@@ -80,7 +80,8 @@ if [ -n "${PULSE_PI_EPISODES_DIR:-}" ]; then
         "$PULSE_PI_SSH:$PULSE_PI_EPISODES_DIR/" "$BACKUP_DIR/episodes/"; then
         # ログ表示用の件数カウント。mp3 名は internal/radio/pipeline.go の
         # episodeNaming() が生成する `YYYY-MM-DD[-revN].mp3` と、過去の私的版
-        # (`-private.mp3`。D-50 で廃止、ファイルは残っている)だけで、改行を含む名前が入る経路がないため ls の行数で正しく数えられる。
+        # (`-private.mp3`。D-50 で廃止、ファイルは残っている)だけで、
+        # 改行を含む名前が入る経路がないため ls の行数で正しく数えられる。
         # shellcheck disable=SC2012
         log "episodes mirror OK ($(ls "$BACKUP_DIR/episodes" | wc -l | tr -d ' ') files)"
     else

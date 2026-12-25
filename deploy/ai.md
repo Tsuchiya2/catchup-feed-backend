@@ -14,6 +14,8 @@ Mac が閉じている・電源が無い夜は文字起こしが**翌夜に持�
   更新は pi.md 3章と同じ: `docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --build`)
 - catchup-feed-ai は main マージ済み: https://github.com/Tsuchiya2/catchup-feed-ai
 
+コマンドのブロックには `#` のコメントが入っている。対話 zsh の既定では `#` 以降もコメント扱いされず**実行対象になる**ので、貼る前に一度 `setopt interactivecomments` を実行しておく(`~/.zshrc` に書けば以後は不要)。
+
 ---
 
 ## 1. 全体像 — どこで何が動くか

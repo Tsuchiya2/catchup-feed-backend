@@ -56,9 +56,10 @@
 │  Ollama(要約・台本のローカル LLM フォールバック)     │
 └──────────────────────────────────────────────────┘
 
-公開経路: Cloudflare Tunnel → Pi server
-  - pulse.catchup-feed.com         → Next.js ダッシュボード(JWT 保護)
-  - radio.catchup-feed.com/feeds/* → 公開フィード(トークン認証)
+公開経路: Cloudflare Tunnel(radio.catchup-feed.com)→ Pi server
+  - /feeds/*   → 公開フィード(トークン認証)
+  - それ以外    → 管理 API(JWT 保護)
+ダッシュボード: pulse.catchup-feed.com → Vercel(Tunnel は通らず、ブラウザから管理 API を呼ぶ)
 内部経路: Tailscale(tailnet 内のみ。フィードは載せない)
   - Mac → Pi: PostgreSQL 接続・mp3 の rsync・バックアップ
   - Pi → Mac: 要約の最終フォールバック(Ollama)
