@@ -12,7 +12,7 @@
 # ────────────────────────────────────────────────────────────
 # Stage 1: 依存関係ダウンロード
 # ────────────────────────────────────────────────────────────
-FROM golang:1.27.3-alpine AS deps
+FROM golang:1.27.5-alpine AS deps
 
 # ビルドツールのインストール
 RUN apk add --no-cache \
@@ -36,6 +36,7 @@ WORKDIR /app
 # v2.13.x は `export data version 5 is greater than maximum supported version 4`
 # で typecheck が全滅する。V5 を読める x/tools v0.50.0 を含む最初のリリースが
 # v2.14.0(Go 1.27.3 ↔ golangci-lint v2.14.0、2026-11 の Go 1.27.3 化で実測、D-45)。
+# Go 1.27.5 でも v2.14.0 のまま全パッケージを解析できる(2026-12 の Go 1.27.5 化で実測)。
 # install.sh はインストールするバージョンのタグ付きスクリプトを使う。
 # master のスクリプトは arm64 資産のチェックサム照合が壊れており
 # (.sbom.json の行を誤マッチして verify に失敗する)、v2.14.0 の
