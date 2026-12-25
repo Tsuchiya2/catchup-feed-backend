@@ -37,11 +37,6 @@ func TestEmail_Notify(t *testing.T) {
 			msg:      Message{Subject: "catchup-feed 障害: radio の実行が失敗しました", Body: "VOICEVOX unreachable"},
 			wantBody: "VOICEVOX unreachable",
 		},
-		{
-			name:     "link is appended to the body (plain text has no embeds)",
-			msg:      Message{Subject: "pulse 2026-07-26", Body: "show notes", Link: "http://pi.tailnet:8081/private/episodes/7.mp3"},
-			wantBody: "show notes\n\nhttp://pi.tailnet:8081/private/episodes/7.mp3",
-		},
 	}
 
 	for _, tt := range tests {

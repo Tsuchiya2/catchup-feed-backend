@@ -19,14 +19,11 @@ import (
 	"catchup-feed/internal/feed"
 	pgRepo "catchup-feed/internal/infra/adapter/persistence/postgres"
 	"catchup-feed/internal/infra/db"
-	learncore "catchup-feed/internal/learning"
 	"catchup-feed/pkg/config"
 	"catchup-feed/pkg/security/csp"
 
 	alUC "catchup-feed/internal/usecase/accesslog"
 	artUC "catchup-feed/internal/usecase/article"
-	bookUC "catchup-feed/internal/usecase/book"
-	learnUC "catchup-feed/internal/usecase/learning"
 	srcUC "catchup-feed/internal/usecase/source"
 	subUC "catchup-feed/internal/usecase/subscriber"
 	viewerUC "catchup-feed/internal/usecase/viewer"
@@ -35,8 +32,6 @@ import (
 	haccesslog "catchup-feed/internal/handler/http/accesslog"
 	harticle "catchup-feed/internal/handler/http/article"
 	hauth "catchup-feed/internal/handler/http/auth"
-	hbook "catchup-feed/internal/handler/http/book"
-	hlearning "catchup-feed/internal/handler/http/learning"
 	"catchup-feed/internal/handler/http/middleware"
 	"catchup-feed/internal/handler/http/requestid"
 	hsrc "catchup-feed/internal/handler/http/source"
@@ -151,11 +146,6 @@ func getVersion() string {
 type ServerComponents struct {
 	Handler      http.Handler
 	RateLimiters []*middleware.RateLimiter // Endpoint rate limiters needing periodic cleanup
-
-	// PrivateFeedHandler / PrivateFeedAddr describe the tailnet-only
-	// feed listener (§3.1, C-5). An empty addr disables the listener.
-	PrivateFeedHandler http.Handler
-	PrivateFeedAddr    string
 }
 
 // setupServer configures and returns the HTTP handler with all routes and middleware.
@@ -176,43 +166,6 @@ func setupServer(logger *slog.Logger, database *sql.DB, version string) *ServerC
 	// 有効性再検証(AuthzWithViewer)を担う。
 	viewerSvc := &viewerUC.Service{Viewers: pgRepo.NewViewerRepo(database)}
 
-	// 学習ループ管理 API(Phase 3 §8.1)。採点遷移のラダーは radio 側の
-	// 自動解決と同じ QUIZ_LADDER_DAYS(D-18)を読む — 両者が同じ
-	// learning.Transition を同じパラメータで適用する。
-	learnSvc := learnUC.Service{
-		Repo:   pgRepo.NewLearningAdminRepo(database),
-		Ladder: learncore.LoadConfig(logger).Ladder,
-	}
-
-	// 書籍 PDF 管理(D-25): PDF は BOOKS_DIR にファイルシステム保存、DB は
-	// パスのみ(C-10 と同型)。取り込みは jobs(kind='book_ingest')経由で
-	// Mac の worker が実行する(C-4)。
-	bookCfg, err := bookUC.LoadConfig()
-	if err != nil {
-		logger.Error("failed to load books configuration", slog.Any("error", err))
-		os.Exit(1)
-	}
-	if err := os.MkdirAll(bookCfg.Dir, 0o750); err != nil {
-		// 縮退: アップロードは失敗するが、server 自体は起動を続ける。
-		logger.Warn("books dir unavailable; book uploads will fail",
-			slog.String("dir", bookCfg.Dir), slog.Any("error", err))
-	}
-	// クラッシュで残った ".upload-*"(stage 済み・commit 前の一時ファイル)
-	// を起動時に1回だけ掃除する。この時点で処理中のアップロードは存在し得
-	// ない(まだ待ち受けていない)。失敗しても起動は継続(縮退許容)。
-	if swept, err := bookUC.SweepStagingFiles(bookCfg.Dir); err != nil {
-		logger.Warn("books staging sweep failed; leftover temp files may remain",
-			slog.String("dir", bookCfg.Dir), slog.Any("error", err))
-	} else if swept > 0 {
-		logger.Info("books staging sweep removed leftover temp files",
-			slog.String("dir", bookCfg.Dir), slog.Int("removed", swept))
-	}
-	bookSvc := &bookUC.Service{
-		Repo: pgRepo.NewBookAdminRepo(database),
-		Jobs: pgRepo.NewJobRepo(database),
-		Dir:  bookCfg.Dir,
-	}
-
 	// Load trusted proxy configuration for IP extraction
 	proxyConfig, err := middleware.LoadTrustedProxyConfig()
 	if err != nil {
@@ -231,19 +184,8 @@ func setupServer(logger *slog.Logger, database *sql.DB, version string) *ServerC
 		logger.Info("rate limiting: using RemoteAddr (secure mode, proxy headers ignored)")
 	}
 
-	// Feed delivery (§5): repositories + config shared by the public
-	// routes and the tailnet-only private listener.
+	// Feed delivery (§5)
 	feedCfg := feed.LoadConfig()
-	if feedCfg.PrivateAddr != "" {
-		// C-5: the private feed has no authentication, so a wildcard bind
-		// would expose it to the whole LAN. Refuse to start the private
-		// listener (縮退: the public side keeps running).
-		if err := feed.ValidatePrivateAddr(feedCfg.PrivateAddr); err != nil {
-			logger.Error("private feed listener disabled: unsafe PRIVATE_FEED_ADDR",
-				slog.String("addr", feedCfg.PrivateAddr), slog.Any("error", err))
-			feedCfg.PrivateAddr = ""
-		}
-	}
 	feedServer := feed.NewServer(
 		feedCfg,
 		pgRepo.NewEpisodeRepo(database),
@@ -253,29 +195,11 @@ func setupServer(logger *slog.Logger, database *sql.DB, version string) *ServerC
 	)
 
 	// Setup routes with per-endpoint rate limiting
-	rootMux, rateLimiters := setupRoutes(database, version, srcSvc, artSvc, subSvc, logSvc, learnSvc, bookSvc, viewerSvc, ipExtractor, logger, feedServer, feedCfg.PublicBaseURL)
-	// The PDF upload route needs a bigger request ceiling than the 1MB
-	// default (D-25: 100MB/冊; +1MB は multipart 境界と title の余裕分)。
-	bodyLimitOverrides := map[string]int64{
-		"POST /books": bookUC.DefaultMaxUploadBytes + 1<<20,
-	}
-	handler := applyMiddleware(logger, rootMux, bodyLimitOverrides)
-
-	// The private listener skips CORS/CSP/auth entirely: physical boundary
-	// (tailnet bind) is the authentication (C-5). Recovery and logging
-	// still apply. It carries the private feed plus the book PDF download
-	// the Mac ingest worker fetches from (D-25 (3)).
-	privateMux := http.NewServeMux()
-	privateMux.Handle("/", feedServer.PrivateHandler())
-	privateMux.Handle("GET /private/books/{file}", hbook.PrivateFileHandler{Dir: bookCfg.Dir, Logger: logger})
-	privateHandler := requestid.Middleware(
-		hhttp.Recover(logger)(hhttp.Logging(logger)(privateMux)))
+	rootMux, rateLimiters := setupRoutes(database, version, srcSvc, artSvc, subSvc, logSvc, viewerSvc, ipExtractor, logger, feedServer, feedCfg.PublicBaseURL)
 
 	return &ServerComponents{
-		Handler:            handler,
-		RateLimiters:       rateLimiters,
-		PrivateFeedHandler: privateHandler,
-		PrivateFeedAddr:    feedCfg.PrivateAddr,
+		Handler:      applyMiddleware(logger, rootMux),
+		RateLimiters: rateLimiters,
 	}
 }
 
@@ -287,8 +211,6 @@ func setupRoutes(
 	artSvc artUC.Service,
 	subSvc subUC.Service,
 	logSvc alUC.Service,
-	learnSvc learnUC.Service,
-	bookSvc *bookUC.Service,
 	viewerSvc *viewerUC.Service,
 	ipExtractor middleware.IPExtractor,
 	logger *slog.Logger,
@@ -337,11 +259,6 @@ func setupRoutes(
 	// 購読 URL は publicBaseURL(D-6)から組み立てる。
 	hsub.Register(privateMux, subSvc, publicBaseURL)
 	haccesslog.Register(privateMux, logSvc)
-	// 学習ループ管理 API(Phase 3 §8.1、C-21 フラット構成)。全ルート
-	// JWT 必須 — 理解状態は私的データ(§10)。
-	hlearning.Register(privateMux, learnSvc)
-	// 書籍 PDF 管理(D-25、C-21 フラット構成)。全ルート JWT 必須。
-	hbook.Register(privateMux, bookSvc)
 	// viewer 管理 API(D-27、C-21 フラット構成)。admin 専用。
 	hviewer.Register(privateMux, viewerSvc)
 	// GET /auth/me: 認証済みユーザーの sub / role を返す(D-27 (5))。
@@ -373,9 +290,7 @@ func setupRoutes(
 
 // applyMiddleware wraps the handler with middleware chain.
 // Middleware order: CORS → Request ID → Recovery → Logging → Body Limit → CSP
-// bodyLimitOverrides loosens the 1MB body-limit default per route
-// ("METHOD /path"), used by the book PDF upload (D-25).
-func applyMiddleware(logger *slog.Logger, handler http.Handler, bodyLimitOverrides map[string]int64) http.Handler {
+func applyMiddleware(logger *slog.Logger, handler http.Handler) http.Handler {
 	// Load CORS configuration from environment variables
 	corsConfig, err := middleware.LoadCORSConfig()
 	if err != nil {
@@ -427,7 +342,7 @@ func applyMiddleware(logger *slog.Logger, handler http.Handler, bodyLimitOverrid
 	middlewareChain := handler
 
 	middlewareChain = cspMiddleware(middlewareChain)
-	middlewareChain = hhttp.LimitRequestBodyPerRoute(1<<20, bodyLimitOverrides)(middlewareChain) // 1MB limit (overrides: PDF upload)
+	middlewareChain = hhttp.LimitRequestBody(1 << 20)(middlewareChain) // 1MB limit
 	middlewareChain = hhttp.Logging(logger)(middlewareChain)
 	middlewareChain = hhttp.Recover(logger)(middlewareChain)
 	middlewareChain = requestid.Middleware(middlewareChain)
@@ -463,9 +378,7 @@ func runServer(logger *slog.Logger, components *ServerComponents, version string
 	// Start background cleanup for endpoint rate limiters
 	go startRateLimiterCleanup(ctx, components.RateLimiters, 5*time.Minute)
 
-	// Error channel for coordinated shutdown when the public server fails.
-	// The private listener never writes here: its failure is degraded to an
-	// Error log (§8) so the public side keeps serving.
+	// Error channel for coordinated shutdown when the server fails.
 	serverErrCh := make(chan error, 1)
 
 	// Start HTTP server
@@ -488,17 +401,6 @@ func runServer(logger *slog.Logger, components *ServerComponents, version string
 		}
 	}()
 
-	// 私的フィードリスナー(§3.1): tailnet アドレスにのみバインドする
-	// 別リスナー。PRIVATE_FEED_ADDR 未設定なら起動しない。bind や serve の
-	// 失敗は Error ログのみで公開サーバーは道連れにしない(§8、C-5:
-	// 本人専用なので翌日の systemd 再起動で戻れば足りる)。
-	var privateSrv *http.Server
-	if components.PrivateFeedAddr != "" {
-		privateSrv = startPrivateFeedListener(ctx, logger, components.PrivateFeedAddr, components.PrivateFeedHandler)
-	} else {
-		logger.Info("private feed listener disabled (PRIVATE_FEED_ADDR not set)")
-	}
-
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 
@@ -519,43 +421,5 @@ func runServer(logger *slog.Logger, components *ServerComponents, version string
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("HTTP server shutdown failed", slog.Any("error", err))
 	}
-	if privateSrv != nil {
-		if err := privateSrv.Shutdown(shutdownCtx); err != nil {
-			logger.Error("private feed listener shutdown failed", slog.Any("error", err))
-		}
-	}
 	logger.Info("HTTP server stopped")
-}
-
-// startPrivateFeedListener starts the tailnet-only feed listener (§3.1).
-// 縮退許容(§8): bind 失敗(tailscaled 未起動・アドレス未割当等)や
-// serve 中の失敗は Error ログに留め、公開サーバーには波及させない。
-// bind は同期的に行い、失敗時は nil を返す(呼び出し側は Shutdown 不要)。
-// 成功時は返す *http.Server の Addr に実際のリッスンアドレスを設定する。
-func startPrivateFeedListener(ctx context.Context, logger *slog.Logger, addr string, handler http.Handler) *http.Server {
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		logger.Error("private feed listener disabled: bind failed (public server continues)",
-			slog.String("addr", addr), slog.Any("error", err))
-		return nil
-	}
-
-	srv := &http.Server{
-		Addr:              ln.Addr().String(),
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		BaseContext: func(_ net.Listener) context.Context {
-			return ctx
-		},
-	}
-
-	go func() {
-		logger.Info("private feed listener starting", slog.String("addr", srv.Addr))
-		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("private feed listener failed (public server continues)",
-				slog.String("addr", srv.Addr), slog.Any("error", err))
-		}
-	}()
-
-	return srv
 }

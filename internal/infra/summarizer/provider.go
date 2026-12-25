@@ -222,8 +222,7 @@ func postJSON(ctx context.Context, client *http.Client, provider, url string, he
 
 // finishTailRunes is how much of the response tail the warning carries.
 // The tail is what makes the log actionable: it shows whether the text
-// really stops mid-sentence. Kept short on purpose — the Ollama stage also
-// handles private material (書籍・ジャーナル、C-12)、so the log line must
+// really stops mid-sentence. Kept short on purpose — the log line must
 // stay a fingerprint, not a copy of the output.
 //
 // ログは基本的にホスト内に残るが、ホスト外へ出る経路が1つある: D-46 (3) の

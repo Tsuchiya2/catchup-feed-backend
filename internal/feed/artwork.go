@@ -29,7 +29,7 @@ const artworkFingerprintLen = 8
 // artworkDigest is the hex SHA-256 of the embedded artwork, computed once
 // at process start. Both the URL fingerprint and the ETag derive from it,
 // so identical bytes always mean an identical URL and an identical
-// validator, across restarts and across the two listeners.
+// validator across restarts.
 var artworkDigest = sha256Hex(artworkJPEG)
 
 // artworkFingerprint is the leading slice of artworkDigest that the
@@ -84,7 +84,7 @@ const (
 )
 
 // handleArtwork serves the embedded artwork at the legacy fixed URL
-// (/feeds/{token}/artwork.jpg, /private/artwork.jpg). The route is kept
+// (/feeds/{token}/artwork.jpg). The route is kept
 // alive indefinitely: apps that subscribed before fingerprinted URLs
 // existed still hold it, and answering 404 there would blank out their
 // channel art.
@@ -93,8 +93,7 @@ func (s *Server) handleArtwork(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleArtworkFingerprinted serves the embedded artwork at the
-// content-addressed URL (/feeds/{token}/artwork/{file},
-// /private/artwork/{file}).
+// content-addressed URL (/feeds/{token}/artwork/{file}).
 //
 // The {file} segment is deliberately NOT checked for serving purposes: an
 // app holding a stale URL gets the current image rather than a 404

@@ -9,17 +9,15 @@ package notify
 
 import "context"
 
-// Message is one notification. §7's payload is タイトル+ショーノート+
-// エピソードURL; the same shape also carries error notices (§8), which is
-// why the interface takes a Message rather than an Episode — the episode
-// formatting happens in the jobs handler.
+// Message is one notification. §7's payload is タイトル+ショーノート(エピソード
+// URL は載せない — jobs.NotifyEpisodeHandler); the same shape also carries
+// error notices (§8), which is why the interface takes a Message rather than
+// an Episode — the episode formatting happens in the jobs handler.
 type Message struct {
 	// Subject is the short line: episode title or error headline.
 	Subject string
 	// Body is the long text: show notes or error detail.
 	Body string
-	// Link is an optional URL shown with the message (episode URL).
-	Link string
 }
 
 // Destination is one admin notification channel (§7 / D-29). Implementations

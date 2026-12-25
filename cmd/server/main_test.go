@@ -1,142 +1,103 @@
 package main
 
 import (
-	"context"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func testLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
-}
-
-// waitGet retries an HTTP GET until the server is reachable or the
-// deadline passes (the listener goroutine may not have called Serve yet).
-// The per-request timeout keeps a non-responding server a fast test
-// failure instead of hanging until the go test global timeout.
-func waitGet(t *testing.T, url string) *http.Response {
+// newTestServer builds the full handler exactly as main does, over a DB
+// that fails every query (routing is what is under test). The environment
+// deliberately still carries variables D-50 retired: 本番の .env に古い値が
+// 残っていても起動できること。
+func newTestServer(t *testing.T) (handler http.Handler, adminToken string) {
 	t.Helper()
-	client := &http.Client{Timeout: 500 * time.Millisecond}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		resp, err := client.Get(url) //nolint:gosec // test-local loopback URL
-		if err == nil {
-			return resp
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("GET %s never succeeded: %v", url, err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	const (
+		secret = "server-route-test-secret-0123456789abcdef"
+		admin  = "admin@example.com"
+	)
+	booksDir := filepath.Join(t.TempDir(), "books")
+	for key, value := range map[string]string{
+		"JWT_SECRET":           secret,
+		"ADMIN_USER":           admin,
+		"CORS_ALLOWED_ORIGINS": "http://localhost:3000",
+		// 廃止済み(D-50)。読まれないこと。
+		"PRIVATE_FEED_ADDR":     "0.0.0.0:0",
+		"FEED_PRIVATE_BASE_URL": "http://private.example.com",
+		"BOOKS_DIR":             booksDir,
+		"QUIZ_LADDER_DAYS":      "not-a-ladder",
+	} {
+		t.Setenv(key, value)
 	}
+
+	database, _, err := sqlmock.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+
+	components := setupServer(slog.New(slog.NewTextHandler(io.Discard, nil)), database, "test")
+
+	_, err = os.Stat(booksDir)
+	assert.ErrorIs(t, err, os.ErrNotExist, "BOOKS_DIR must no longer be created")
+
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"sub": admin, "role": "admin", "exp": time.Now().Add(time.Hour).Unix(),
+	}).SignedString([]byte(secret))
+	require.NoError(t, err)
+	return components.Handler, signed
 }
 
-// TestStartPrivateFeedListener covers the degraded and normal startup
-// paths of the tailnet-only listener (§3.1, §8).
-func TestStartPrivateFeedListener(t *testing.T) {
-	tests := []struct {
-		name string
-		// addr returns the listen address to pass in; cleanup (if any)
-		// is registered on t.
-		addr     func(t *testing.T) string
-		wantSrv  bool
-		checkSrv func(t *testing.T, srv *http.Server)
-	}{
-		{
-			name: "bind failure degrades to nil (no crash)",
-			addr: func(t *testing.T) string {
-				// Occupy a port so the bind is guaranteed to fail,
-				// simulating tailscaled being down / addr in use.
-				blocker, err := net.Listen("tcp", "127.0.0.1:0")
-				require.NoError(t, err)
-				t.Cleanup(func() { _ = blocker.Close() })
-				return blocker.Addr().String()
-			},
-			wantSrv: false,
-		},
-		{
-			name:    "successful bind serves the private handler",
-			addr:    func(_ *testing.T) string { return "127.0.0.1:0" },
-			wantSrv: true,
-			checkSrv: func(t *testing.T, srv *http.Server) {
-				resp := waitGet(t, "http://"+srv.Addr+"/")
-				defer func() { _ = resp.Body.Close() }()
-				assert.Equal(t, http.StatusTeapot, resp.StatusCode)
-			},
-		},
+// TestRoutes_RemovedByD50 pins that the private feed, the book API and the
+// learning API are gone. The requests carry a valid admin JWT: without one
+// the catch-all answers 401 for any path, registered or not.
+func TestRoutes_RemovedByD50(t *testing.T) {
+	handler, token := newTestServer(t)
+	do := func(method, path string) int {
+		req := httptest.NewRequest(method, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec.Code
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-
-			handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusTeapot)
-			})
-
-			srv := startPrivateFeedListener(ctx, testLogger(), tt.addr(t), handler)
-
-			if !tt.wantSrv {
-				assert.Nil(t, srv)
-				return
-			}
-			require.NotNil(t, srv)
-			t.Cleanup(func() {
-				shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Second)
-				defer shutdownCancel()
-				assert.NoError(t, srv.Shutdown(shutdownCtx))
-			})
-			if tt.checkSrv != nil {
-				tt.checkSrv(t, srv)
-			}
+	removed := []struct{ method, path string }{
+		{http.MethodGet, "/private/feed.xml"},
+		{http.MethodGet, "/private/artwork.jpg"},
+		{http.MethodGet, "/private/artwork/x.jpg"},
+		{http.MethodGet, "/private/episodes/1.mp3"},
+		{http.MethodGet, "/private/books/a.pdf"},
+		{http.MethodGet, "/books"},
+		{http.MethodPost, "/books"},
+		{http.MethodDelete, "/books/a.pdf"},
+		{http.MethodGet, "/learning/reviews/pending"},
+		{http.MethodPost, "/learning/reviews/1/grade"},
+		{http.MethodGet, "/learning/items"},
+		{http.MethodPost, "/learning/items/1/retire"},
+		{http.MethodGet, "/learning/books"},
+		{http.MethodPost, "/learning/books/1/activate"},
+		{http.MethodPost, "/learning/books/1/deactivate"},
+	}
+	for _, r := range removed {
+		t.Run("removed "+r.method+" "+r.path, func(t *testing.T) {
+			assert.Equal(t, http.StatusNotFound, do(r.method, r.path))
 		})
 	}
-}
 
-// TestPrivateBindFailureKeepsPublicServing is the §8 regression test:
-// when the private listener cannot bind (e.g. tailscaled is down), the
-// public server must keep serving instead of being torn down with it.
-func TestPrivateBindFailureKeepsPublicServing(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	// Stand-in for the public server on a real socket.
-	publicLn, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	publicSrv := &http.Server{
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}),
-		ReadHeaderTimeout: time.Second,
+	// Positive control: the surviving admin routes still resolve (500 =
+	// the handler ran and hit the failing DB).
+	for _, path := range []string{"/sources", "/articles", "/subscribers", "/access-logs", "/viewers"} {
+		t.Run("kept GET "+path, func(t *testing.T) {
+			assert.Equal(t, http.StatusInternalServerError, do(http.MethodGet, path))
+		})
 	}
-	go func() { _ = publicSrv.Serve(publicLn) }()
-	t.Cleanup(func() {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), time.Second)
-		defer shutdownCancel()
-		_ = publicSrv.Shutdown(shutdownCtx)
-	})
-
-	// Force the private bind to fail by pointing it at an occupied port.
-	blocker, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = blocker.Close() })
-
-	privateSrv := startPrivateFeedListener(ctx, testLogger(), blocker.Addr().String(),
-		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-		}))
-
-	// 縮退: private は諦める(nil)が、公開側は生きたまま応答する。
-	assert.Nil(t, privateSrv)
-
-	resp := waitGet(t, "http://"+publicLn.Addr().String()+"/")
-	defer func() { _ = resp.Body.Close() }()
-	assert.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, http.StatusOK, do(http.MethodGet, "/auth/me"))
 }

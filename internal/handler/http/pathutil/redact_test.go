@@ -60,11 +60,6 @@ func TestRedactPath(t *testing.T) {
 			want: "/articles/search",
 		},
 		{
-			name: "private feed has no token to mask",
-			path: "/private/feed.xml",
-			want: "/private/feed.xml",
-		},
-		{
 			name: "empty path is untouched",
 			path: "",
 			want: "",

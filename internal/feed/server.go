@@ -66,24 +66,6 @@ func (s *Server) RegisterPublic(mux *http.ServeMux, wrap func(http.Handler) http
 	mux.Handle("/feeds/", wrap(http.NotFoundHandler()))
 }
 
-// PrivateHandler returns the mux for the tailnet-only listener (§3.1,
-// C-5): no authentication, no subscriber concept, every feed kind. It must
-// only ever be bound to a tailnet address — the physical boundary is the
-// authentication.
-//
-//	GET /private/feed.xml
-//	GET /private/artwork/{file}   {file} = "<fingerprint>.jpg"
-//	GET /private/artwork.jpg      legacy, kept for already-subscribed apps
-//	GET /private/episodes/{id}.mp3
-func (s *Server) PrivateHandler() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /private/feed.xml", s.handlePrivateFeed)
-	mux.HandleFunc("GET /private/artwork/{file}", s.handleArtworkFingerprinted)
-	mux.HandleFunc("GET /private/artwork.jpg", s.handleArtwork)
-	mux.HandleFunc("GET /private/episodes/{file}", s.handlePrivateEpisode)
-	return mux
-}
-
 // ---- token verification middleware (§5.2) ----
 
 // tokenCtxKey carries the verified *entity.FeedToken from verifyToken to
@@ -186,7 +168,9 @@ func (s *Server) handlePublicEpisode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The public route serves public episodes only; a 'private' row is
-	// indistinguishable from a missing one (§4 設計メモ).
+	// indistinguishable from a missing one (§4 設計メモ). 私的配信は D-50 で
+	// 廃止したが、過去の私的エピソードの行と mp3 が残っている間は、この判定と
+	// handlePublicFeed の ListByKind(public) だけがそれを友人に見せない防壁。
 	if episode.FeedKind != entity.FeedKindPublic {
 		http.NotFound(w, r)
 		return
@@ -197,67 +181,10 @@ func (s *Server) handlePublicEpisode(w http.ResponseWriter, r *http.Request) {
 	s.serveAudio(w, r, episode)
 }
 
-// ---- private handlers (tailnet listener) ----
-
-func (s *Server) handlePrivateFeed(w http.ResponseWriter, r *http.Request) {
-	episodes, err := s.episodes.ListRecent(r.Context(), s.cfg.MaxItems)
-	if err != nil {
-		s.logger.Error("feed: list episodes failed", slog.Any("error", err))
-		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
-		return
-	}
-	episodes = collapsePrivatePairs(episodes)
-	base := s.cfg.PrivateBaseURL
-	if base == "" {
-		// Tailnet-only plain HTTP; the Host header is the tailnet name.
-		base = "http://" + r.Host
-	}
-	s.writeFeed(w, base, privateArtworkURL(base), episodes, func(ep *entity.Episode) string {
-		return privateEnclosureURL(base, ep.ID)
-	})
-}
-
-// collapsePrivatePairs hides a public episode when its private twin exists
-// (Phase 3 §7.1: 私的版は公開版の上位集合 — ニュース部分は同一音声). The
-// radio batch stamps both rows of one run with the same selection timestamp,
-// so equal published_at identifies the pair; without this fold the tailnet
-// feed would list every morning twice under identical titles. On a day where
-// only the public row exists (private generation degraded, §9) the public
-// episode still serves as the fallback — the C-5 contract that the private
-// feed carries every feed kind is unchanged, only the redundant twin is
-// folded. The public feed path is untouched (§12-1).
-func collapsePrivatePairs(episodes []*entity.Episode) []*entity.Episode {
-	private := make(map[int64]bool, len(episodes))
-	for _, ep := range episodes {
-		if ep.FeedKind == entity.FeedKindPrivate {
-			private[ep.PublishedAt.UnixNano()] = true
-		}
-	}
-	out := episodes[:0]
-	for _, ep := range episodes {
-		if ep.FeedKind == entity.FeedKindPublic && private[ep.PublishedAt.UnixNano()] {
-			continue
-		}
-		out = append(out, ep)
-	}
-	return out
-}
-
-func (s *Server) handlePrivateEpisode(w http.ResponseWriter, r *http.Request) {
-	episode, ok := s.lookupEpisode(w, r)
-	if !ok {
-		return
-	}
-	s.serveAudio(w, r, episode)
-}
-
 // ---- shared pieces ----
 
 // writeFeed renders and writes the RSS document. link becomes the channel
-// <link>: the public base URL for the public feed, the private base for
-// the tailnet feed (the private feed must not advertise the public host).
-// imageURL is the absolute channel-artwork URL, built per feed flavour
-// just like the enclosure URLs.
+// <link>; imageURL is the absolute channel-artwork URL.
 func (s *Server) writeFeed(w http.ResponseWriter, link, imageURL string, episodes []*entity.Episode, enclosureURL func(*entity.Episode) string) {
 	meta := channelMeta{
 		Title:       s.cfg.ChannelTitle,

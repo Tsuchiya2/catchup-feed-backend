@@ -67,20 +67,16 @@ func TestNotifyEpisodeHandler_Handle(t *testing.T) {
 	successCases := []struct {
 		name           string
 		episode        *entity.Episode
-		privateBaseURL string
 		hasDestination bool
 		wantSubject    string
 		wantBody       string
-		wantLink       string
 	}{
 		{
 			name:           "public episode notifies admin destinations (§7 / D-32: no friend mail)",
 			episode:        publicEpisode,
-			privateBaseURL: "http://pi.tailnet:8081",
 			hasDestination: true,
 			wantSubject:    "pulse 2026-07-05",
 			wantBody:       "notes",
-			wantLink:       "http://pi.tailnet:8081/private/episodes/7.mp3",
 		},
 		{
 			name:           "private episode also notifies admin destinations (feed_kind に依らず)",
@@ -88,7 +84,6 @@ func TestNotifyEpisodeHandler_Handle(t *testing.T) {
 			hasDestination: true,
 			wantSubject:    "private ep",
 			wantBody:       "secret notes",
-			wantLink:       "", // no PrivateBaseURL configured, no link
 		},
 		{
 			name:           "no destinations configured is a no-op success",
@@ -100,9 +95,8 @@ func TestNotifyEpisodeHandler_Handle(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			destination := &fakeDestination{name: "email"}
 			handler := &jobs.NotifyEpisodeHandler{
-				Episodes:       &fakeEpisodeGetter{episodes: map[int64]*entity.Episode{tc.episode.ID: tc.episode}},
-				PrivateBaseURL: tc.privateBaseURL,
-				Logger:         slog.New(slog.DiscardHandler),
+				Episodes: &fakeEpisodeGetter{episodes: map[int64]*entity.Episode{tc.episode.ID: tc.episode}},
+				Logger:   slog.New(slog.DiscardHandler),
 			}
 			if tc.hasDestination {
 				handler.Destinations = []notify.Destination{destination}
@@ -117,7 +111,6 @@ func TestNotifyEpisodeHandler_Handle(t *testing.T) {
 			msg := destination.got[0]
 			assert.Equal(t, tc.wantSubject, msg.Subject)
 			assert.Equal(t, tc.wantBody, msg.Body)
-			assert.Equal(t, tc.wantLink, msg.Link)
 		})
 	}
 

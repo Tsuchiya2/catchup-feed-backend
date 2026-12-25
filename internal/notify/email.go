@@ -29,14 +29,9 @@ func NewEmail(sender Sender, to string) *Email {
 // Name implements Destination.
 func (e *Email) Name() string { return "email" }
 
-// Notify sends one mail. The optional link travels in the body — plain
-// text has no embed concept, and HTML mail is out of scope (右サイズ).
+// Notify sends one plain-text mail; HTML mail is out of scope (右サイズ).
 func (e *Email) Notify(ctx context.Context, msg Message) error {
-	body := msg.Body
-	if msg.Link != "" {
-		body += "\n\n" + msg.Link
-	}
-	if err := e.sender.Send(ctx, e.to, msg.Subject, body); err != nil {
+	if err := e.sender.Send(ctx, e.to, msg.Subject, msg.Body); err != nil {
 		return fmt.Errorf("email: %w", err)
 	}
 	return nil
