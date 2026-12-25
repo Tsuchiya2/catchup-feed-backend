@@ -1,6 +1,6 @@
 # リポジトリ構成
 
-**対象**: catchup-feed-backend(Go 1.27.3 単一モジュール、module name: `catchup-feed`)
+**対象**: catchup-feed-backend(Go 1.27.5 単一モジュール、module name: `catchup-feed`)
 **最終更新**: 2026-12-25
 
 ディレクトリとパッケージの責務を記述します。層の設計思想・依存ルール・技術選定の理由は [architecture.md](architecture.md) を参照してください。

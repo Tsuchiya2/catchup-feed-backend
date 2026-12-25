@@ -103,7 +103,7 @@ kill %1
 
 ## 5. radio バイナリのビルド
 
-radio は Mac ネイティブで動かす(Docker 不要)。**必要な Go は `.go-version` / `go.mod` の `go` ディレクティブが正**(2026-11-05 時点で **1.27.3**)。
+radio は Mac ネイティブで動かす(Docker 不要)。**必要な Go は `.go-version` / `go.mod` の `go` ディレクティブが正**(2026-12-25 時点で **1.27.5**)。
 
 この Mac の Go は **goenv** で管理する(PATH の先頭が goenv の shim)。goenv はリポジトリ直下の `.go-version` を読んで使う Go を決める。
 
@@ -124,12 +124,12 @@ go build -o ~/pulse/bin/radio ./cmd/radio
 **Go を上げた PR を取り込んだときは、ビルドの前にこの Mac の Go も上げる**(D-45)。radio のビルドはこのマシンの Go で行われるため、`.go-version` の版が goenv に未導入だと go コマンド自体が
 
 ```text
-goenv: version '1.27.3' is not installed (set by <checkout>/.go-version)
+goenv: version '1.27.5' is not installed (set by <checkout>/.go-version)
 ```
 
 で失敗する(go.mod の検査より手前、goenv の shim の段階で止まる)。
 
-補足(goenv を使わず Homebrew の Go だけの環境): `brew upgrade go` で go.mod の `go` ディレクティブ以上にする。古いままだと `GOTOOLCHAIN` が `local` なら `go: go.mod requires go >= 1.27.3 (running go 1.27.0; GOTOOLCHAIN=local)` で落ち、既定の `auto` なら要求版のツールチェーンを自動取得してビルドが通る。
+補足(goenv を使わず Homebrew の Go だけの環境): `brew upgrade go` で go.mod の `go` ディレクティブ以上にする。古いままだと `GOTOOLCHAIN` が `local` なら `go: go.mod requires go >= 1.27.5 (running go 1.27.3; GOTOOLCHAIN=local)` で落ち、既定の `auto` なら要求版のツールチェーンを自動取得してビルドが通る。
 
 いずれの経路でも、ビルドが落ちたまま**気付かないと当夜のエピソードが欠番になる**。CI は Pi 側の server / worker しか見ておらず、この取りこぼしを検出できない。
 
