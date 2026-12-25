@@ -478,7 +478,8 @@ WHERE id = $6`
 // Delete removes the article and its summary row (summaries.article_id
 // REFERENCES articles, so the summary must go first) in one transaction.
 // Articles referenced by episode segments fail with an FK error on
-// purpose: segment scripts are Phase 3 assets and must keep their source.
+// purpose: the segments row is the record that the article was broadcast
+// (RadioArticleRepo.ListSummarizedSince excludes articles by it).
 func (repo *ArticleRepo) Delete(ctx context.Context, id int64) error {
 	tx, err := repo.db.BeginTx(ctx, nil)
 	if err != nil {

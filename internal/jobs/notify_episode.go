@@ -28,6 +28,8 @@ type notifyEpisodePayload struct {
 // by D-32 (友人への周知はポッドキャストアプリの購読のみで足りる、C-11 の
 // 読み替え). It carries no episode link: every audio URL embeds a friend's
 // token (C-9) and tokens are unrecoverable hashes (D-5).
+//
+// 前提: ジョブは公開エピソードにだけ積まれる(radio)。ここでは feed_kind を確かめない。
 type NotifyEpisodeHandler struct {
 	Episodes     EpisodeGetter
 	Destinations []notify.Destination

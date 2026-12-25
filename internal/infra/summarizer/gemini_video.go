@@ -93,8 +93,9 @@ func (g *Gemini) DescribeVideo(ctx context.Context, videoURL string) (transcript
 
 // buildVideoPrompt constructs the §5.1 stage-1 prompt. Only the (public)
 // video referenced by file_data is involved (C-12). The transcript section
-// is mandatory by design: Phase 3's comprehension tracker needs the source
-// text, so a summary-only shortcut is not allowed (§5.1).
+// is mandatory: parseVideoDescription rejects a response without it, and the
+// caller stores it in articles.content (describeVideoDirect), the text an
+// article is re-summarized from.
 func buildVideoPrompt(charLimit int) string {
 	return fmt.Sprintf(`添付の動画の内容を確認し、次の2つのセクションを順に出力してください。
 

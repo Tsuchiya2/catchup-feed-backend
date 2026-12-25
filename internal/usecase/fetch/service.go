@@ -622,8 +622,9 @@ func (s *Service) describeVideoDirect(ctx context.Context, src *entity.Source, i
 	// Persist transcript + summary atomically on the existing crawl path
 	// (CreateWithSummary): the transcript goes to articles.content — same
 	// slot the Mac transcribe worker would fill — so the rest of the
-	// pipeline (選定 → 台本 → 放送) is untouched, and Phase 3 keeps the
-	// source text (§5.1: 要約のみのショートカットは作らない).
+	// pipeline (選定 → 台本 → 放送) is untouched. Without the
+	// transcript the row could never be re-summarized: ListUnsummarized
+	// skips articles whose content is empty.
 	art := &entity.Article{
 		SourceID:    src.ID,
 		Title:       item.Title,

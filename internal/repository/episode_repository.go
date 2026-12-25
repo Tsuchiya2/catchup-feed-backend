@@ -10,8 +10,8 @@ import (
 // EpisodeRepository persists radio episodes and their script segments
 // (episodes / segments tables, §4). The radio batch inserts an episode
 // together with its segments; the feed generator lists episodes per feed
-// kind. Segment scripts are long-lived assets (Phase 3) and are never
-// deleted here.
+// kind. Segments are never deleted here: a segments row is what marks its
+// article as already broadcast (RadioArticleRepository.ListSummarizedSince).
 type EpisodeRepository interface {
 	// Create inserts the episode and its segments in one transaction and
 	// sets episode.ID and each segment's ID/EpisodeID.
@@ -30,9 +30,10 @@ type EpisodeRepository interface {
 	CountByKindSince(ctx context.Context, feedKind string, since time.Time) (int, error)
 
 	// ---- media retention (D-4: mp3 は直近45日で削除) ----
-	// The episode row itself is never deleted: show notes and segment
-	// scripts are Phase 3 assets. Cleanup deletes the mp3 file and clears
-	// the file reference (audio_path / audio_bytes) on the row.
+	// The episode row itself is never deleted: its segments mark articles
+	// as already broadcast, and feed_access_logs references it. Cleanup
+	// deletes the mp3 file and clears the file reference (audio_path /
+	// audio_bytes) on the row.
 
 	// ListWithAudioBefore returns up to limit episodes published before
 	// cutoff that still reference an audio file, oldest first.
