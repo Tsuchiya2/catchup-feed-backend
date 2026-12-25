@@ -1,7 +1,7 @@
 # リポジトリ構成
 
 **対象**: catchup-feed-backend(Go 1.27.3 単一モジュール、module name: `catchup-feed`)
-**最終更新**: 2026-08-15
+**最終更新**: 2026-12-25
 
 ディレクトリとパッケージの責務を記述します。層の設計思想・依存ルール・技術選定の理由は [architecture.md](architecture.md) を参照してください。
 
@@ -38,20 +38,19 @@ catchup-feed-backend/
 │   ├── handler/http/      #   [Presentation]   HTTP ハンドラ・ミドルウェア
 │   ├── infra/             #   [Infrastructure] DB アダプタ・外部 API
 │   ├── radio/             #   [radio]  番組生成パイプライン
-│   ├── script/            #   [radio]  台本・クイズ生成
+│   ├── script/            #   [radio]  台本生成
 │   ├── tts/               #   [radio]  音声合成・ffmpeg
 │   ├── feed/              #   [server+worker] RSS 生成・フィード配信
 │   ├── jobs/              #   [worker+radio]  ジョブコンシューマ / 投入
-│   ├── learning/          #   [server+radio]  SRS 純関数(共有コア)
 │   ├── notify/            #   [worker] 管理者向けメール通知(SMTP)
 │   ├── common/pagination/ #   共通: ページネーション
 │   ├── pkg/               #   共通: 検索・バリデーション・設定ロード
 │   ├── service/auth/      #   認証ポート
-│   └── utils/text/        #   文字数カウント・切り詰め(バイト/文字の両予算)
+│   └── utils/text/        #   文字数カウント・切り詰め
 ├── pkg/                   # 外部 import 可の公開パッケージ
 ├── deploy/                # Pi / Mac へのデプロイ資材(運用スクリプトは deploy/scripts/)
 ├── docs/                  # 設計ドキュメント + Swagger 生成物
-├── data/                  # ローカル実行時の mp3 / 書籍置き場(git 管理外)
+├── data/                  # ローカル実行時の mp3 置き場(git 管理外)
 ├── compose.yml            # postgres / server / worker
 ├── Dockerfile             # マルチステージビルド
 ├── Makefile               # 開発・テスト・リントのタスク
@@ -84,18 +83,17 @@ catchup-feed-backend/
 
 いずれも依存の組み立てとライフサイクル管理に徹し、ロジックを持ちません。
 
-### `cmd/server/`(561 行)
+### `cmd/server/`(425 行)
 
-Pi 常駐の HTTP サーバー。2 つのリスナーを持ちます。
+Pi 常駐の HTTP サーバー。リスナーは `:8080` の1つだけです(私的リスナー `:8081` は D-50 で廃止)。
 
-- **公開リスナー(:8080)** — 管理 API(JWT)+ 公開フィード配信(トークン認証)+ `/health` `/ready` `/live` + `/swagger/`
-- **私的リスナー(:8081)** — tailnet バインド。私的フィードと書籍 PDF 配信。CORS / CSP / 認証を適用しない(C-5)
+- 管理 API(JWT)+ 公開フィード配信(トークン認証)+ `/health` `/ready` `/live` + `/swagger/`
 
 主な処理:
 
 | 関数 | 責務 |
 |---|---|
-| `main` | 設定読み込み → DB 接続 → マイグレーション適用 → 2 リスナー起動 → graceful shutdown |
+| `main` | 設定読み込み → DB 接続 → マイグレーション適用 → リスナー起動 → graceful shutdown |
 | `setupRoutes` | 各ハンドラパッケージの `Register` を呼びルートを登録。レート制限器を生成 |
 | `applyMiddleware` | ミドルウェアチェーンを構成(CORS → RequestID → Recover → Logging → BodyLimit → CSP) |
 | `startRateLimiterCleanup` | インメモリのレート制限エントリを定期的に掃除 |
@@ -107,11 +105,11 @@ srcSvc := srcUC.Service{Repo: pgRepo.NewSourceRepo(database)}
 artSvc := artUC.Service{Repo: pgRepo.NewArticleRepo(database)}
 ```
 
-### `cmd/worker/`(393 行)
+### `cmd/worker/`(391 行)
 
 Pi 常駐のバックグラウンドワーカー。robfig/cron で 2 つの定期実行(毎時クロール / 古いメディアの掃除)を回しつつ、`jobs` テーブルのコンシューマを並行して動かします。
 
-### `cmd/radio/`(185 行)
+### `cmd/radio/`(154 行)
 
 Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な実装を注入して 1 回実行し終了します。
 
@@ -123,7 +121,7 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 
 ## 4. `internal/` — アプリケーション本体
 
-### 4.1 `internal/domain/entity/` — Domain 層(516 行)
+### 4.1 `internal/domain/entity/` — Domain 層(488 行)
 
 エンティティと不変条件。**標準ライブラリ以外に依存せず**、ORM / DB タグを持ちません。
 
@@ -131,35 +129,33 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 |---|---|
 | `article.go` `source.go` `summary.go` | 記事・収集元・要約。`Source.Validate()` を持つ |
 | `episode.go` `segment.go` | 番組とそのセグメント |
-| `job.go` | ジョブ種別定数(`regenerate_feed` / `notify_episode` / `notify_error` / `cleanup_old_media` / `transcribe` / `book_ingest`)とペイロード構造体。json タグを持つ唯一のファイル(`jobs.payload` の JSONB 用) |
+| `job.go` | ジョブ種別定数(`regenerate_feed` / `notify_episode` / `notify_error` / `cleanup_old_media` / `transcribe`)とペイロード構造体。json タグを持つ唯一のファイル(`jobs.payload` の JSONB 用) |
 | `feed_token.go` | 配信トークン。`GenerateFeedToken()` / `HashFeedToken()`(SHA-256)と `IsRevoked()` |
 | `feed_access_log.go` | アクセスログ |
 | `subscriber.go` `viewer.go` | 友人・ダッシュボード閲覧者。`IsActive()` |
 | `validation.go` | `ValidateURL` — スキーム検証とプライベート IP 帯の拒否(SSRF 対策の一次防御) |
 | `errors.go` | `ValidationError` |
 
-### 4.2 `internal/repository/` — Port 層(791 行)
+### 4.2 `internal/repository/` — Port 層(400 行)
 
-永続化インターフェース **14 本**と、境界を越える構造体(`ArticleWithSource` / `ArticleSearchFilters` / `PendingReview` / `RadioArticle` 等)。実装は持ちません。
+永続化インターフェース **10 本**と、境界を越える構造体(`ArticleWithSource` / `ArticleSearchFilters` / `RadioArticle` 等)。実装は持ちません。
 
-`article_repository.go` `book_admin_repository.go` `book_review_repository.go` `episode_repository.go` `feed_access_log_repository.go` `feed_token_repository.go` `job_repository.go` `learning_admin_repository.go` `learning_repository.go` `radio_article_repository.go` `source_repository.go` `subscriber_repository.go` `summary_repository.go` `viewer_repository.go`
+`article_repository.go` `episode_repository.go` `feed_access_log_repository.go` `feed_token_repository.go` `job_repository.go` `radio_article_repository.go` `source_repository.go` `subscriber_repository.go` `summary_repository.go` `viewer_repository.go`
 
-### 4.3 `internal/usecase/` — UseCase 層(3,394 行)
+### 4.3 `internal/usecase/` — UseCase 層(2,719 行)
 
 | パッケージ | 行数 | 責務 |
 |---|---|---|
-| `fetch/` | 1,543 | クロール本体。RSS / YouTube / ポッドキャストの取り込み、本文抽出、要約、ニュースレターのリンク展開、期限切れ記事のスイープ。ポート 6 本を自パッケージに定義 |
-| `book/` | 509 | 書籍 PDF のアップロード・一覧・削除(D-25) |
+| `fetch/` | 1,544 | クロール本体。RSS / YouTube / ポッドキャストの取り込み、本文抽出、要約、ニュースレターのリンク展開、期限切れ記事のスイープ。ポート 6 本を自パッケージに定義 |
 | `article/` | 334 | 記事 CRUD・検索・ページネーション |
 | `viewer/` | 311 | 閲覧者アカウント管理(bcrypt 照合を含む) |
 | `subscriber/` | 230 | 友人管理・配信トークンの発行/失効 |
 | `source/` | 213 | 収集元 CRUD |
-| `learning/` | 167 | 復習キューの取得・採点・リタイア |
 | `accesslog/` | 87 | アクセスログ集計 |
 
 各パッケージは `service.go`(本体)と `errors.go`(センチネルエラー)で構成します。`Service` はリポジトリインターフェースを公開フィールドで受け取ります。
 
-### 4.4 `internal/handler/http/` — Presentation 層(5,720 行)
+### 4.4 `internal/handler/http/` — Presentation 層(4,983 行)
 
 | パッケージ | 責務 |
 |---|---|
@@ -167,8 +163,6 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 | `article/` `source/` | CRUD + 検索。`register.go` がルート登録、`dto.go` が入出力変換 |
 | `subscriber/` | 友人管理 + トークン発行/失効(`tokens.go`) |
 | `viewer/` | 閲覧者アカウント管理(D-27) |
-| `learning/` | 復習キュー(`reviews.go`)・アイテム(`items.go`)・書籍(`books.go`) |
-| `book/` | PDF アップロード/削除(`handlers.go`)、tailnet 限定のファイル配信(`private.go`) |
 | `accesslog/` | アクセスログ参照 |
 | `auth/` | JWT 発行・検証(`token.go` `middleware.go`)、HttpOnly Cookie(`cookie.go`)、管理者資格情報の検証(`provider.go` `validator.go`)、`GET /auth/me`(`me.go`) |
 | `middleware/` | CORS(4 ファイル)、CSP、レート制限、`IPExtractor`(XFF 詐称対策) |
@@ -179,15 +173,15 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 
 ルーティングは各パッケージの `Register(mux, service, ...)` に集約し、`cmd/server` からはそれを呼ぶだけにしています。
 
-### 4.5 `internal/infra/` — Infrastructure 層(5,703 行)
+### 4.5 `internal/infra/` — Infrastructure 層(4,795 行)
 
 | パッケージ | 行数 | 責務 |
 |---|---|---|
-| `adapter/persistence/postgres/` | 2,936 | `repository` の 14 インターフェースを実装。1 リポジトリ 1 ファイル + `article_query_builder.go`(動的検索クエリ組み立て) |
-| `summarizer/` | 1,207 | 要約 LLM。`chain.go` がフォールバック連鎖(Gemini → Groq → Ollama)、`gemini.go` `groq.go` `ollama.go` `gemini_video.go` が各プロバイダ、`noop.go` はキー未設定時 |
+| `adapter/persistence/postgres/` | 1,935 | `repository` の 10 インターフェースを実装。1 リポジトリ 1 ファイル + `article_query_builder.go`(動的検索クエリ組み立て) |
+| `summarizer/` | 1,370 | 要約 LLM。`chain.go` がフォールバック連鎖(Gemini → Groq → Ollama)、`gemini.go` `groq.go` `ollama.go` `gemini_video.go` が各プロバイダ、`noop.go` はキー未設定時 |
 | `fetcher/` | 668 | HTTP 取得。`readability.go`(本文抽出)、`url_validation.go`(ホップごとの SSRF 検証)、`config.go`(サイズ・リダイレクト上限)、`useragent.go` |
 | `worker/` | 424 | ワーカーの設定とヘルスチェック |
-| `db/` | 377 | 接続(`open.go`)と冪等マイグレーション(`migrate.go`)。`seeds/sources.sql` に初期収集元 |
+| `db/` | 307 | 接続(`open.go`)と冪等マイグレーション(`migrate.go`)。`seeds/sources.sql` に初期収集元 |
 | `scraper/` | 91 | gofeed による RSS / Atom パース |
 
 ### 4.6 用途別パッケージ
@@ -198,18 +192,17 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 
 | パッケージ | 行数 | 主なファイルと責務 |
 |---|---|---|
-| `radio/` | 1,849 | `pipeline.go`(番組生成の全工程 + 必要な依存 10 本の interface 定義)、`transfer.go`(rsync 転送。`Transferer` / `RunFunc` で差し替え可能)、`bookreview.go`(書籍コーナー)、`weeklyreview.go`(週次振り返り)、`jingle.go`、`config.go` |
-| `script/` | 1,440 | `generator.go`(台本生成)、`plan.go`(構成計画)、`quiz.go` `quizcorner.go`(クイズ)、`format.go`(番組の定型句を集約 — D-37)、`sanitize.go`(読み上げ前の台本サニタイズ — D-41 改訂)、`shownotes.go`、`prompts.go` + `prompts/`(テンプレート)、`bookreview.go` `weeklyreview.go` |
-| `tts/` | 771 | `voicevox.go`(HTTP API 直叩き)、`ffmpeg.go`(結合・loudnorm)、`silence.go`(無音生成)、`wav.go`、`sentence.go`(文分割)、`jingle.go` + `assets/` |
+| `radio/` | 710 | `pipeline.go`(番組生成の全工程 + 必要な依存 7 本の interface 定義)、`transfer.go`(rsync 転送。`Transferer` / `RunFunc` で差し替え可能)、`jingle.go`、`config.go` |
+| `script/` | 867 | `generator.go`(台本生成)、`plan.go`(構成計画)、`format.go`(番組の定型句を集約 — D-37)、`sanitize.go`(読み上げ前の台本サニタイズ — D-41 改訂)、`shownotes.go`、`prompts.go` + `prompts/`(テンプレート) |
+| `tts/` | 720 | `voicevox.go`(HTTP API 直叩き)、`ffmpeg.go`(結合・loudnorm)、`wav.go`、`sentence.go`(文分割)、`jingle.go` + `assets/` |
 
 #### 複数バイナリが使うもの
 
 | パッケージ | 行数 | 利用 | 主なファイルと責務 |
 |---|---|---|---|
-| `feed/` | 817 | **server** + worker | `server.go`(公開/私的フィードのハンドラ・トークン検証・mp3 配信)、`rss.go`(XML 生成)、`artwork.go` + `assets/`、`config.go`。配信ハンドラは `cmd/server` が使い、worker は `LoadConfig()` から `FEED_AUDIO_DIR` / `FEED_PRIVATE_BASE_URL` を読むためだけに参照する。**radio からは参照しない** |
-| `jobs/` | 666 | worker + radio | `consumer.go`(kind ごとのディスパッチ・`ClaimNext` / `RequeueRunning`)、`regenerate_feed.go` `notify_episode.go` `notify_error.go` `cleanup.go`。コンシューマを回すのは worker、radio は投入側(`NewNotifyErrorPayload`)としてのみ使う |
-| `learning/` | 433 | server + radio | `transition.go`(SRS 遷移の純関数)、`date.go`(JST 放送日)、`item.go`、`weekly.go`、`config.go`(ラダー既定値 `1,7,30`)。採点 API と radio が同じ遷移関数を共有する。**外側に依存しない** |
-| `notify/` | 324 | worker | `notify.go`(`Destination` インターフェースと `Message`)、`email.go`(唯一の実装 = 管理者宛メール)、`smtp.go`(SMTP クライアント)、`config.go`(`SMTP_*` / `NOTIFY_ERROR_EMAIL_TO`)。Webhook 系チャネルは D-29 で廃止済み |
+| `feed/` | 693 | **server** + worker | `server.go`(公開フィードのハンドラ・トークン検証・mp3 配信)、`rss.go`(XML 生成)、`artwork.go` + `assets/`、`config.go`。配信ハンドラは `cmd/server` が使い、worker は `LoadConfig()` から `FEED_AUDIO_DIR` を読むためだけに参照する。**radio からは参照しない** |
+| `jobs/` | 652 | worker + radio | `consumer.go`(kind ごとのディスパッチ・`ClaimNext` / `RequeueRunning`)、`regenerate_feed.go` `notify_episode.go` `notify_error.go` `cleanup.go`。コンシューマを回すのは worker、radio は投入側(`NewNotifyErrorPayload`)としてのみ使う |
+| `notify/` | 317 | worker | `notify.go`(`Destination` インターフェースと `Message`)、`email.go`(唯一の実装 = 管理者宛メール)、`smtp.go`(SMTP クライアント)、`config.go`(`SMTP_*` / `NOTIFY_ERROR_EMAIL_TO`)。Webhook 系チャネルは D-29 で廃止済み |
 
 ### 4.7 共通パッケージ
 
@@ -220,7 +213,7 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 | `pkg/validation/` | 140 | クエリパラメータのパース |
 | `pkg/search/` | 130 | 検索キーワードのエスケープと正規化 |
 | `service/auth/` | 44 | `AuthProvider` インターフェース(実装は `handler/http/auth/provider.go`) |
-| `utils/text/` | 22 | 文字数カウント(要約の文字数上限チェック用)と切り詰め。`TruncateBytes` はプロバイダの入力上限用(summarizer)、`TruncateRunes` はアウトロプロンプトの文字数予算用(D-46 (1)) |
+| `utils/text/` | 44 | 文字数カウント(要約の文字数上限チェック用)と切り詰め。`TruncateBytes` はプロバイダの入力上限用(summarizer) |
 
 > **注**: 設定まわりは `internal/pkg/config`(ロード結果と警告)と `pkg/config`(環境変数ヘルパ)の 2 箇所です。かつては `internal/config`(`config/security.yaml` の YAML 読み込み、108 行)もありましたが、**import 元がゼロ**で 2026-08-15 に削除しました(D-44)。
 
@@ -313,7 +306,7 @@ gosec のステップだけは**タグではなくコミット SHA**(`securego/g
 
 ## 9. コード規模
 
-2026-08-15 時点の実測です。**計測範囲は `internal/` + `pkg/` + `cmd/` 配下の `*.go`** で、「行数」列はテスト(`*_test.go`)を除いた値、最下行の「テスト」だけが `*_test.go` を数えた値です。再現コマンド:
+2026-12-25 時点の実測です。**計測範囲は `internal/` + `pkg/` + `cmd/` 配下の `*.go`** で、「行数」列はテスト(`*_test.go`)を除いた値、最下行の「テスト」だけが `*_test.go` を数えた値です。再現コマンド:
 
 ```bash
 find internal pkg cmd -name '*.go' ! -name '*_test.go' -exec cat {} + | wc -l   # 本体合計
@@ -323,22 +316,21 @@ find internal pkg cmd -name '*_test.go' -exec cat {} + | wc -l                  
 
 | 区分 | パッケージ | 行数 |
 |---|---|---|
-| Presentation | `internal/handler` | 5,720 |
-| Infrastructure | `internal/infra` | 5,703 |
-| UseCase | `internal/usecase` | 3,394 |
-| Port | `internal/repository` | 791 |
-| Domain | `internal/domain/entity` | 516 |
-| 用途別(radio) | `internal/radio` | 1,849 |
-| 用途別(radio) | `internal/script` | 1,440 |
-| 用途別(server + worker) | `internal/feed` | 817 |
-| 用途別(radio) | `internal/tts` | 771 |
-| 用途別(worker + radio) | `internal/jobs` | 666 |
-| 用途別(server + radio) | `internal/learning` | 433 |
-| 用途別(worker) | `internal/notify` | 324 |
-| 共通 | `internal/pkg` `common` `service` `utils` | 1,324 |
+| Presentation | `internal/handler` | 4,983 |
+| Infrastructure | `internal/infra` | 4,795 |
+| UseCase | `internal/usecase` | 2,719 |
+| Port | `internal/repository` | 400 |
+| Domain | `internal/domain/entity` | 488 |
+| 用途別(radio) | `internal/radio` | 710 |
+| 用途別(radio) | `internal/script` | 867 |
+| 用途別(server + worker) | `internal/feed` | 693 |
+| 用途別(radio) | `internal/tts` | 720 |
+| 用途別(worker + radio) | `internal/jobs` | 652 |
+| 用途別(worker) | `internal/notify` | 317 |
+| 共通 | `internal/pkg` `common` `service` `utils` | 1,346 |
 | 公開 | `pkg/` | 770 |
-| エントリポイント | `cmd/` | 1,387 |
-| **本体合計** | | **25,913** |
-| テスト | 161 ファイル | 47,930 |
+| エントリポイント | `cmd/` | 1,218 |
+| **本体合計** | | **20,678** |
+| テスト | 148 ファイル | 42,331 |
 
-interface 定義は 47 本、テスト内のモック・スタブは 65 個です。
+interface 定義は 39 本、テスト内のモック・スタブは 55 個です。

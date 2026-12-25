@@ -102,8 +102,9 @@ if [ -z "$TAILNET_HOST" ]; then
     # 導出できない日はプリフライト(自己修復)だけを諦めて radio へ進む。
     # ここで exit すると下の「非ゼロ終了 → SMTP 直送」ハンドラまで到達せず
     # 通知が無音になる(2026-08-07 障害と同じ失敗モード)ため、落とさない。
-    # tailnet が実際に切れていれば radio が非ゼロ終了して直送アラートが飛び、
-    # Mac 朝チェック(morning-check.sh)も独立に私的フィード断を検知する
+    # tailnet が実際に切れていれば radio が DB に届かず非ゼロ終了し、直送
+    # アラートが飛ぶ。tailnet 断をメールで知らせるのはこの経路だけ
+    # (朝チェックは公開フィードしか見ない。D-50)
     log "WARN: tailnet preflight: DATABASE_URL からホストを導出できない(未設定か keyword DSN)。プリフライトをスキップして radio へ進む"
 elif tailnet_reachable; then
     log "tailnet preflight: $TAILNET_HOST reachable"
@@ -225,11 +226,8 @@ OLLAMA_WARM_MODEL="${OLLAMA_MODEL:-qwen2.5:7b}"
 # RADIO_TIMEOUT の外で、待ち続けると放送開始そのものを遅らせる。ウォーム失敗は
 # 許容前提(WARN を残して進む)なので、長く粘る価値がない。
 #
-# ウォームするのは OLLAMA_MODEL(要約・台本連鎖)だけ。書籍コーナーの
-# BOOK_REVIEW_OLLAMA_MODEL(既定 gemma4:12b、7.6GB)は常にコールドロードを
-# RADIO_OLLAMA_TIMEOUT の予算内で被る — 2モデルを同時に常駐させるとメモリを
-# 食い合って追い出しが起き、どちらも温まらない可能性があるため意図的に1本に
-# 絞っている(book_review の失敗は書籍コーナーだけのスキップ、§7.3)
+# radio が使うローカルモデルは OLLAMA_MODEL(要約・台本連鎖)の1本だけなので、
+# ウォームするのもこの1本でよい。
 OLLAMA_WARM_KEEP_ALIVE="${OLLAMA_WARM_KEEP_ALIVE:-40m}"
 
 if ! curl -sf --max-time 5 "$OLLAMA_WARM_URL/api/version" >/dev/null 2>&1; then

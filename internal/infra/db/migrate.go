@@ -64,7 +64,7 @@ var createTableStatements = []string{
     id            bigserial PRIMARY KEY,
     episode_id    bigint NOT NULL REFERENCES episodes,
     position      int NOT NULL,
-    kind          text NOT NULL,            -- 'intro'|'news'|'outro'。Phase 3 で 'quiz'|'review' 追加
+    kind          text NOT NULL,            -- 'intro'|'news'|'outro'(過去の私的版の行には廃止した kind も残る、D-50)
     article_id    bigint REFERENCES articles,  -- news のとき
     script        text NOT NULL,            -- 読み上げ原稿(検索・振り返り資産)
     UNIQUE (episode_id, position)

@@ -182,9 +182,9 @@ docker exec catchup-feed-server printenv CORS_ALLOWED_ORIGINS
 > 初代のチェックアウトも撤去済み。
 >
 > **`rm -rf ~/catchup-feed` を打たないこと。** `~/catchup-feed` は現在 **pulse の親ディレクトリ**で、
-> 配下に `catchup-feed-backend/`・`episodes/`(mp3 アーカイブ)・`books/`(書籍 PDF)・
+> 配下に `catchup-feed-backend/`・`episodes/`(mp3 アーカイブ)・`books/`(過去の書籍 PDF)・
 > `catchup-feed-backend/deploy/.env`(`POSTGRES_PASSWORD` / `JWT_SECRET` / API キー)がある。
-> **`.env` は `backup-pulse-db.sh` のミラー対象(db / episodes / books)に入っていないため復旧手段がない。**
+> **`.env` は `backup-pulse-db.sh` の対象(db / episodes)に入っていないため復旧手段がない。**
 > 初代のチェックアウトも**このパスに置かれていた**(8章「地雷」)ので、「旧リポジトリの実パスに
 > 読み替える」ことはできない — 読み替え先が存在しない。
 

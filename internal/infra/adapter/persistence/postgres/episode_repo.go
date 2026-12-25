@@ -165,7 +165,8 @@ LIMIT $2`
 }
 
 // ClearAudio removes the file reference after the mp3 has been deleted
-// (D-4). The row — show notes, duration, segments — survives as an asset.
+// (D-4). The row and its segments stay: 放送済み判定 (ListSummarizedSince の
+// NOT EXISTS) が segments を見るため、行ごと消すと同じ記事が再び放送される。
 func (repo *EpisodeRepo) ClearAudio(ctx context.Context, id int64) error {
 	const query = `UPDATE episodes SET audio_path = '', audio_bytes = 0 WHERE id = $1`
 	res, err := repo.db.ExecContext(ctx, query, id)
