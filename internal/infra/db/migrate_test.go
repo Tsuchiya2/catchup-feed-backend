@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,22 +11,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// §4 (+ Phase 2 §6 books + Phase 3 §4 learning) tables in dependency order
-// — MigrateUp must create exactly these.
+// §4 tables in dependency order — MigrateUp must create exactly these.
 var wantTables = []string{
 	"sources", "articles", "summaries",
 	"episodes", "segments",
 	"subscribers", "viewers", "feed_tokens", "feed_access_logs",
 	"jobs",
-	"books", "book_chunks",
-	"learning_items", "review_logs",
 }
 
-// expectMigrationDDL expects the schema part of MigrateUp (extension +
-// tables + alters + indexes), without the seed step.
+// expectMigrationDDL expects the schema part of MigrateUp (tables +
+// alters + indexes), without the seed step.
 func expectMigrationDDL(mock sqlmock.Sqlmock) {
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnResult(sqlmock.NewResult(0, 0))
 	for _, table := range wantTables {
 		mock.ExpectExec("CREATE TABLE IF NOT EXISTS " + table + " ").
 			WillReturnResult(sqlmock.NewResult(0, 0))
@@ -39,11 +35,6 @@ func expectMigrationDDL(mock sqlmock.Sqlmock) {
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	// ソース論理削除の upgrade path: sources.deleted_at。
 	mock.ExpectExec("ALTER TABLE sources ADD COLUMN IF NOT EXISTS deleted_at").
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	// Phase 3 upgrade path: books の book_review 進捗2カラム(§7.3)。
-	mock.ExpectExec("ALTER TABLE books ADD COLUMN IF NOT EXISTS review_cursor").
-		WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectExec("ALTER TABLE books ADD COLUMN IF NOT EXISTS review_status").
 		WillReturnResult(sqlmock.NewResult(0, 0))
 	for range createIndexStatements {
 		mock.ExpectExec("CREATE INDEX IF NOT EXISTS").
@@ -117,33 +108,11 @@ func TestMigrateUp_SeedSkippedWhenSourcesExist(t *testing.T) {
 		"INSERT INTO sources must not run when the table has rows")
 }
 
-// TestMigrateUp_ExtensionError: on an image without pgvector the CREATE
-// EXTENSION fails and MigrateUp must abort with a message naming the
-// required image (U-24 運用上の落とし穴: server が起動不能になる理由を
-// ログから即断できるようにする).
-func TestMigrateUp_ExtensionError(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	require.NoError(t, err)
-	defer func() { _ = db.Close() }()
-
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnError(sql.ErrConnDone)
-
-	err = MigrateUp(db)
-	require.Error(t, err)
-	assert.ErrorIs(t, err, sql.ErrConnDone, "original driver error stays unwrappable")
-	assert.Contains(t, err.Error(), "pgvector/pgvector:pg18",
-		"error must name the required image")
-	assert.NoError(t, mock.ExpectationsWereMet())
-}
-
 func TestMigrateUp_TableError(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec("CREATE TABLE IF NOT EXISTS sources").
 		WillReturnError(sql.ErrConnDone)
 
@@ -158,8 +127,6 @@ func TestMigrateUp_IndexError(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnResult(sqlmock.NewResult(0, 0))
 	for range wantTables {
 		mock.ExpectExec("CREATE TABLE IF NOT EXISTS").
 			WillReturnResult(sqlmock.NewResult(0, 0))
@@ -180,8 +147,6 @@ func TestMigrateUp_AlterError(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnResult(sqlmock.NewResult(0, 0))
 	for range wantTables {
 		mock.ExpectExec("CREATE TABLE IF NOT EXISTS").
 			WillReturnResult(sqlmock.NewResult(0, 0))
@@ -198,8 +163,6 @@ func TestMigrateUp_SeedError(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = db.Close() }()
 
-	mock.ExpectExec("CREATE EXTENSION IF NOT EXISTS vector").
-		WillReturnResult(sqlmock.NewResult(0, 0))
 	for range wantTables {
 		mock.ExpectExec("CREATE TABLE IF NOT EXISTS").
 			WillReturnResult(sqlmock.NewResult(0, 0))
@@ -264,17 +227,6 @@ func TestSchema_MatchesDesignDoc(t *testing.T) {
 		{"sources default kind to rss (Phase 2 §4)", "kind          text NOT NULL DEFAULT 'rss'"},
 		{"sources.kind constrained to rss|youtube|podcast|newsletter", "CHECK (kind IN ('rss', 'youtube', 'podcast', 'newsletter'))"},
 		{"sources delete is logical (articles FK 保護)", "deleted_at    timestamptz"},
-		{"book_chunks reference books with NOT NULL FK (Phase 2 §6)", "book_id   bigint NOT NULL REFERENCES books"},
-		{"book_chunks embedding is 1024-dim (D-12: bge-m3)", "embedding vector(1024)"},
-		{"book_chunks unique per (book_id, position)", "UNIQUE (book_id, position)"},
-		// Phase 3 §4 — 学習ループ。DDL は設計書の逐語一致が原則。
-		{"learning_items start at stage 0 (Phase 3 §4)", "stage        int  NOT NULL DEFAULT 0"},
-		{"learning_items.due_on is a date (JST 放送日, Phase 3 §12-10)", "due_on       date NOT NULL"},
-		{"learning_items require article_id iff kind='article'", "CHECK ((kind = 'article') = (article_id IS NOT NULL))"},
-		{"learning_items require book_id iff kind='book'", "CHECK ((kind = 'book')    = (book_id    IS NOT NULL))"},
-		{"review_logs reference items with NOT NULL FK", "item_id     bigint NOT NULL REFERENCES learning_items"},
-		{"review_logs.asked_on is a date (JST 放送日)", "asked_on    date NOT NULL"},
-		{"review_logs unique per (item_id, asked_on) — 同日 rev 冪等キー", "UNIQUE (item_id, asked_on)"},
 	}
 
 	for _, tt := range tests {
@@ -284,18 +236,29 @@ func TestSchema_MatchesDesignDoc(t *testing.T) {
 	}
 }
 
-// TestSegmentsKind_NoCheckConstraint pins the Phase 3 precondition (Phase 3
-// §4 設計メモ): segments.kind is a bare text column, so 'quiz' | 'review' |
-// 'book_review' rows insert without any ALTER. If someone adds a CHECK to
-// segments later, this fails before the radio batch does. (実 DB 側の確認は
-// learning_integration_test.go が行う。)
+// TestSegmentsKind_NoCheckConstraint pins segments.kind as a bare text
+// column: 過去の私的エピソードの行には、廃止した 'quiz' / 'review' /
+// 'book_review' が残っている(D-50)。(実 DB にその行を入れて読めることは
+// legacy_private_data_integration_test.go が確かめる。)
 func TestSegmentsKind_NoCheckConstraint(t *testing.T) {
 	for _, stmt := range createTableStatements {
 		if strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS segments ") {
 			assert.NotContains(t, stmt, "CHECK",
-				"segments must stay CHECK-free so Phase 3 kinds insert as-is")
+				"segments must stay CHECK-free: rows with retired kinds remain (D-50)")
 			return
 		}
 	}
 	t.Fatal("segments DDL not found in createTableStatements")
+}
+
+// TestMigration_LeavesRetiredSchemaAlone: D-50 で廃止した書籍・学習ループの
+// テーブルと vector 拡張を、起動時マイグレーションは作らず、変更もせず、消しも
+// しない。作れば手動削除のあとの再起動で復活し、DROP を書けば退避と承認の前に
+// データが消える。
+func TestMigration_LeavesRetiredSchemaAlone(t *testing.T) {
+	stmts := slices.Concat(createTableStatements, alterTableStatements, createIndexStatements)
+	for _, stmt := range append(stmts, seedSourcesSQL) {
+		assert.NotRegexp(t, `(?i)\b(books|book_chunks|learning_items|review_logs|extension|vector)\b`, stmt)
+		assert.NotRegexp(t, `(?i)\b(drop\s+(table|column|schema)|truncate|delete\s+from)\b`, stmt)
+	}
 }

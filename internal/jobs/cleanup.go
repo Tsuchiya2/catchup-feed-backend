@@ -37,16 +37,16 @@ type EpisodeMediaStore interface {
 
 // CleanupHandler handles 'cleanup_old_media' (D-4): it deletes mp3 files
 // of episodes older than the retention window and clears their file
-// reference (the row itself — show notes, segments — survives as a Phase 3
-// asset), then deletes orphan mp3 files that no episode row references
-// (rsync 成功後 INSERT 失敗で発生し得る). Idempotent: a retry re-scans and
-// finds less to do.
+// reference (the row itself survives: its segments mark articles as already
+// broadcast, and feed_access_logs references it), then deletes orphan mp3
+// files that no episode row references (rsync 成功後 INSERT 失敗で発生し得る).
+// Idempotent: a retry re-scans and finds less to do.
 //
-// feed_kind='private' の mp3 も対象 (Phase 3 §12-7 で確認): the expiry
-// query (ListWithAudioBefore) and the orphan scan (*.mp3 basename match
-// against ListAudioPaths) are both feed_kind-agnostic, so the remaining
-// private episodes (D-50 で廃止、行は残っている) — including "-private.mp3" files — age out on the same D-4
-// 45-day window. Do not add a feed_kind filter to either query.
+// feed_kind='private' の mp3 も対象: the expiry query (ListWithAudioBefore)
+// and the orphan scan (*.mp3 basename match against ListAudioPaths) are both
+// feed_kind-agnostic, so the mp3 files of past private episodes (D-50 で
+// 廃止、行は残っている) age out on the same D-4 45-day window. Do not add a
+// feed_kind filter to either query.
 type CleanupHandler struct {
 	Episodes EpisodeMediaStore
 	// AudioDir is the episodes directory (same value the feed server
