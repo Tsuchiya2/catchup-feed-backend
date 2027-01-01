@@ -132,7 +132,18 @@ install -m 755 deploy/scripts/{radio-run,backup-pulse-db,alert-mail,morning-chec
 install -m 755 deploy/scripts/transcribe-run.sh ~/pulse/bin/
 ```
 
-スクリプトだけの更新なら launchd の再登録は不要。`deploy/launchd/*.plist` が変わったときは、該当ジョブを `launchctl bootout` で外してから(末尾の「停止・解除」)、9章・10章・10b章・ai.md の `sed` と `launchctl bootstrap` をやり直す。
+スクリプトだけの更新なら launchd の再登録は不要。`deploy/launchd/` の plist が変わったときだけ、変わったジョブを1つずつ登録し直す(これも 03:00〜06:00 は避ける)。`JOB` は変わった plist の名前(`.plist` を除く)に書き換える。`com.pulse.radio` / `com.pulse.backup` / `com.pulse.morningcheck` / `com.pulse.transcribe` のどれも手順は同じ:
+
+```bash
+cd <このリポジトリの checkout>
+JOB=com.pulse.radio
+launchctl bootout "gui/$(id -u)/${JOB:?}"
+sed "s/CHANGEME/$(whoami)/g" "deploy/launchd/${JOB:?}.plist" > ~/Library/LaunchAgents/"${JOB:?}.plist"
+launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/"${JOB:?}.plist"
+launchctl print "gui/$(id -u)/${JOB:?}" | head
+```
+
+**末尾の「停止・解除」と9章のブロックは流用しない** — 前者は全ジョブと自動ウェイク(`pmset`)まで解除し、後者は `launchctl kickstart` で本番の番組をその場で生成してしまう。
 
 配置済みの radio がどのコミットのものかは、次で確かめられる(`vcs.modified=false` なら未コミットの変更を含まない):
 

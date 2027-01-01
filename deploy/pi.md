@@ -91,7 +91,11 @@ docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env bu
 docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --wait
 ```
 
-`deploy/scripts/pi-health-check.sh` が変わったときは、`~/bin` への配置もやり直す(9章のコードブロックの手順 1 だけでよい)。
+`deploy/scripts/pi-health-check.sh` が変わったときは、これも実行する(cron が使うのは `~/bin` のコピーなので、`git pull` だけでは反映されない):
+
+```bash
+install -m 755 ~/catchup-feed/catchup-feed-backend/deploy/scripts/pi-health-check.sh ~/bin/pi-health-check.sh
+```
 
 **戻してよいのは PR #161(`7dfdefa`)まで。それより前の版に戻してはならない**:
 
