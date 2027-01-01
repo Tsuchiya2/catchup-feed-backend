@@ -119,7 +119,20 @@ go build -o ~/pulse/bin/radio ./cmd/radio
 - `goenv rehash` は新しい版を入れた直後に shim を張り直すため
 - `go version` に `.go-version` と同じ版が出ること
 
-リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。`deploy/scripts/` の変更は `git pull` では反映されないので、6章・10b章・ai.md 2章のスクリプトの `cp` もやり直す(launchd の再登録は不要)。
+リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。`deploy/scripts/` の変更は `git pull` では反映されないので、次で配置し直す(夜間バッチが動く 03:00〜06:00 は避ける)。**6章のブロックは流用しない** — `~/pulse/.env` を雛形で上書きする行が入っている:
+
+```bash
+cd <このリポジトリの checkout>
+install -m 755 deploy/scripts/{radio-run,backup-pulse-db,alert-mail,morning-check}.sh ~/pulse/bin/
+```
+
+文字起こし worker(ai.md)を導入済みなら、これも:
+
+```bash
+install -m 755 deploy/scripts/transcribe-run.sh ~/pulse/bin/
+```
+
+スクリプトだけの更新なら launchd の再登録は不要。`deploy/launchd/*.plist` が変わったときは、該当ジョブを `launchctl bootout` で外してから(末尾の「停止・解除」)、9章・10章・10b章・ai.md の `sed` と `launchctl bootstrap` をやり直す。
 
 配置済みの radio がどのコミットのものかは、次で確かめられる(`vcs.modified=false` なら未コミットの変更を含まない):
 
@@ -208,7 +221,12 @@ Host <pi の MagicDNS 名>
 ~/pulse/bin/radio-run.sh -since 2026-07-01T00:00:00+09:00
 ```
 
-`-dry-run` にも影響はある: 失敗すれば本番と同じ `[pulse] radio FAILED` のメールが飛び(DB に届いていれば `notify_error` ジョブも積まれる)、新しい記事があれば Gemini / Groq の無料枠を使う。新しい記事が無いときは `no new summarized articles` で終わり、それも正常。
+`-dry-run` にも次の影響はある。新しい記事が無いときは `no new summarized articles` で終わり、それも正常。
+
+- 失敗すると、SMTP を設定済みなら本番と同じ `[pulse] radio FAILED` のメールが飛ぶ。DB に届いていれば `notify_error` ジョブも積まれ、Pi の worker からも通知が来る
+- 新しい記事があれば、台本生成に Gemini / Groq の無料枠を使う
+- VOICEVOX が止まっていれば起動し、終了後に止める(もともと動いていたものは止めない)
+- Ollama が動いていれば、ウォームしたモデルがしばらく(既定で最大40分)メモリに載る
 
 成功したら Pi 側で確認: `EPISODES_DIR` に mp3 があり、公開フィード(購読中のポッドキャストアプリ、または `https://radio.catchup-feed.com/feeds/<token>/feed.xml`)にエピソードが載り、`NOTIFY_ERROR_EMAIL_TO` 宛に新着エピソードのメールが届く(`SMTP_ENABLED=true` のとき。D-29 で通知はメールへ一本化し、D-32 で友人向けメールは廃止した)。
 

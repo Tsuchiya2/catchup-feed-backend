@@ -244,7 +244,7 @@ func TestSegmentsKind_NoCheckConstraint(t *testing.T) {
 	for _, stmt := range createTableStatements {
 		if strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS segments ") {
 			assert.NotContains(t, stmt, "CHECK",
-				"segments must stay CHECK-free: rows with retired kinds remain (D-50)")
+				"segments must stay CHECK-free: backups may hold rows with retired kinds (D-50)")
 			return
 		}
 	}

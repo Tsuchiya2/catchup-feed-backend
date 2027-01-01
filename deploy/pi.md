@@ -91,7 +91,12 @@ docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env bu
 docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --wait
 ```
 
-前の版へ戻す場合も、**PR #160(`001de5c`)より前の server は起動しない**。起動時のマイグレーションが、D-50 で本番から削除した書籍・学習ループの空テーブルと vector 拡張を作り直してしまう。
+`deploy/scripts/pi-health-check.sh` が変わったときは、`~/bin` への配置もやり直す(9章のコードブロックの手順 1 だけでよい)。
+
+**戻してよいのは PR #161(`7dfdefa`)まで。それより前の版に戻してはならない**:
+
+- #161 より前は、compose が `BOOKS_DIR` を必須にしている。`deploy/.env` からは削除済みなので `up` がエラーになり、Pi の再起動時に systemd が行う `up` も失敗する
+- #160(`001de5c`)より前は、さらに server の起動時マイグレーションが、D-50 で本番から削除した書籍・学習ループのテーブル(空)と vector 拡張を作り直してしまう
 
 ## 3.5. compose プロジェクト名リネーム(`pulse` → `catchup-feed`)の移行手順【履歴・実行対象なし】
 
