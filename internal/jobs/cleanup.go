@@ -44,9 +44,9 @@ type EpisodeMediaStore interface {
 //
 // feed_kind='private' の mp3 も対象: the expiry query (ListWithAudioBefore)
 // and the orphan scan (*.mp3 basename match against ListAudioPaths) are both
-// feed_kind-agnostic, so the mp3 files of past private episodes (D-50 で
-// 廃止、行は残っている) age out on the same D-4 45-day window. Do not add a
-// feed_kind filter to either query.
+// feed_kind-agnostic. 本番の私的な行と mp3 は削除済み (D-50) だが、
+// feed_kind 列は残しており、掃除は種別を問わず同じ基準 (D-4) で行う。
+// Do not add a feed_kind filter to either query.
 type CleanupHandler struct {
 	Episodes EpisodeMediaStore
 	// AudioDir is the episodes directory (same value the feed server

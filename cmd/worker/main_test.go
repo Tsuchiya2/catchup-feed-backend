@@ -15,7 +15,8 @@ import (
 
 // TestSetupJobsConsumer_Kinds pins the claim scope of the Pi worker. The
 // consumer claims and sweeps only registered kinds, so Mac 側の transcribe も
-// DB に残る廃止済みの kind(book_ingest、D-50)も触られず、失敗にもならない。
+// 廃止済みの kind(book_ingest、D-50。本番の行は削除済み)も、DB にあっても
+// 触られず、失敗にもならない。
 func TestSetupJobsConsumer_Kinds(t *testing.T) {
 	// 廃止済み(D-50)の変数が .env に残っていても組み立てられること。
 	t.Setenv("PRIVATE_FEED_ADDR", "0.0.0.0:0")

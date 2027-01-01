@@ -272,8 +272,8 @@ func (p *Pipeline) resolveSpeakerName(ctx context.Context, dryRun bool, logger *
 // selectionCursor returns the article-selection cursor: an explicit
 // override, or the previous public episode's published_at, or the zero time
 // on the very first run (§6-1: 前回 public エピソード以降). The feed_kind filter
-// stays: 過去の私的エピソードの行が DB に残っている間、それをカーソルにしない
-// (D-50).
+// stays: 本番の私的エピソードの行は削除済みだが、feed_kind 列と public の
+// 絞り込みは残す決定なので外さないこと (D-50).
 func (p *Pipeline) selectionCursor(ctx context.Context, opts RunOptions) (time.Time, error) {
 	if opts.Since != nil {
 		return *opts.Since, nil

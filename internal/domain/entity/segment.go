@@ -2,9 +2,9 @@ package entity
 
 // Segment kinds (§4: segments.kind). The column is bare text — no CHECK
 // constraint — and this const block is the single home for the kinds we
-// write. 過去の私的エピソードの行には、廃止したコーナーの 'quiz' /
-// 'review' / 'book_review' が残っている(D-50)ため、読む側は未知の kind を
-// エラーにしないこと。
+// write. 廃止したコーナーの 'quiz' / 'review' / 'book_review' の行は本番から
+// 削除済み(D-50)だが、列に制約は無く、削除前のバックアップには含まれる。
+// 読む側は未知の kind をエラーにしないこと。
 const (
 	SegmentKindIntro = "intro"
 	SegmentKindNews  = "news"
