@@ -85,11 +85,17 @@ docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env ps
 **更新するとき**(毎時0分に始まるクロールの最中は避ける。ビルド中は古いコンテナが動き続ける):
 
 ```bash
-cd ~/catchup-feed/catchup-feed-backend
-git pull --ff-only
-docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env build server worker
-docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --wait
+(
+  set -e
+  cd ~/catchup-feed/catchup-feed-backend
+  git pull --ff-only
+  docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env build server worker
+  docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --wait
+  echo "更新完了: $(git rev-parse --short HEAD)"
+)
 ```
+
+「更新完了」が出なければ旧版のまま動いている可能性があるので、原因を直して同じブロックを再実行する。
 
 `deploy/scripts/pi-health-check.sh` が変わったときは、これも実行する(cron が使うのは `~/bin` のコピーなので、`git pull` だけでは反映されない):
 
