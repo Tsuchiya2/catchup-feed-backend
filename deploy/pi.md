@@ -82,6 +82,17 @@ docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env ps
 
 マイグレーション(§4 スキーマ)は `server` の起動時に毎回自動適用される。sources シードは sources テーブルが空のとき(初回セットアップ)のみ投入される。専用コマンドは無い。
 
+**更新するとき**(毎時0分に始まるクロールの最中は避ける。ビルド中は古いコンテナが動き続ける):
+
+```bash
+cd ~/catchup-feed/catchup-feed-backend
+git pull --ff-only
+docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env build server worker
+docker compose -f compose.yml -f deploy/compose.pi.yml --env-file deploy/.env up -d --wait
+```
+
+前の版へ戻す場合も、**PR #160(`001de5c`)より前の server は起動しない**。起動時のマイグレーションが、D-50 で本番から削除した書籍・学習ループの空テーブルと vector 拡張を作り直してしまう。
+
 ## 3.5. compose プロジェクト名リネーム(`pulse` → `catchup-feed`)の移行手順【履歴・実行対象なし】
 
 > **この章に実行対象はもう無い(2026-08-15 の棚卸しで確認)。以下は当時の記録。**
@@ -197,9 +208,9 @@ catchup-feed が公開するのは `radio.catchup-feed.com` → `127.0.0.1:8090`
 
 ### 公開面の最小化が設定で保証される理由(必ず理解してから公開する)
 
-- Tunnel が繋がる先は `127.0.0.1:8090` = server の**公開リスナーのみ**。ここには `/feeds/{token}/*`(トークン認証)、`/auth/token`、JWT 必須の管理 API(ほかに `/health` などの生存確認と `/swagger/`)しか載っていない。
+- Tunnel が繋がる先は `127.0.0.1:8090` = server の**公開リスナーのみ**。ここには `/feeds/{token}/*`(トークン認証)、JWT 必須の管理 API、認証不要の `/auth/token` `/auth/logout` `/health` `/ready` `/live` `/swagger/` しか載っていない。
 - server のポートは `127.0.0.1` にしかバインドしないので、LAN や tailnet から直接は届かない。tailnet に開くのは PostgreSQL(`${TAILNET_IP}:5433`)だけで、これは Mac の radio / 文字起こしが使う。
-- 配信するフィードは公開版1本だけ(D-50 で私的フィードと `:8081` のリスナーは廃止)。過去の私的エピソードの行と mp3 が残っていても、公開ルートは `feed_kind = 'public'` の行しか返さず、私的エピソードの ID を指定しても 404 になる。
+- 配信するフィードは公開版1本だけ(D-50 で私的フィードと `:8081` のリスナーは廃止)。私的エピソードの行と mp3 は 2027-01 に削除済みで、公開ルートは今も `feed_kind = 'public'` の行しか返さない(それ以外の ID は 404)。
 
 ## 6. Mac からの rsync / ssh 受け入れ
 
@@ -251,6 +262,8 @@ rm /tmp/pulse-<日時>.dump
 ```
 
 mp3 は Mac 側ミラー(`~/pulse/backups/episodes/`)から `EPISODES_DIR` へ rsync で戻す。
+
+**2027-01-01 以前の dump を本番に戻すと、D-50 で削除した書籍・学習ループのテーブル、私的エピソードの行、vector 拡張も一緒に戻る**(私的エピソードは公開ルートには出ない)。該当する dump は保持期間(30日)を過ぎれば無くなる。
 
 ## 9. Pi ローカル5分監視(D-30-2)
 
@@ -319,7 +332,7 @@ cd ~/catchup-feed/catchup-feed-backend
 
 # 0) pgvector ピン(0.8.5)がダウングレードにならないことの事前確認(停止前に実行)。
 #    0.8.5 以下なら安全。超えていたら compose.yml のピンを実バージョンに合わせてから進む。
-#    (D-50 以降、server は vector 拡張を作らない。新しい DB では 0 行が正常)
+#    (vector 拡張は D-50 で廃止し、2027-01 に本番からも削除した。現在は 0 行が正常)
 docker exec catchup-feed-postgres psql -U catchup-feed -d catchup-feed \
   -c "select extversion from pg_extension where extname='vector';"
 

@@ -58,6 +58,8 @@
 
 公開経路: Cloudflare Tunnel(radio.catchup-feed.com)→ Pi server
   - /feeds/*   → 公開フィード(トークン認証)
+  - /auth/token /auth/logout /health /ready /live /swagger/
+               → 認証なし(ログイン・ログアウト、生存確認、API ドキュメント)
   - それ以外    → 管理 API(JWT 保護)
 ダッシュボード: pulse.catchup-feed.com → Vercel(Tunnel は通らず、ブラウザから管理 API を呼ぶ)
 内部経路: Tailscale(tailnet 内のみ。フィードは載せない)
@@ -249,7 +251,7 @@ cmd/radio
             └→ RSS XML または mp3(os.OpenRoot でディレクトリ外アクセスを遮断)
 ```
 
-公開ルートは `feed_kind = 'public'` の行だけを返します。私的配信は D-50 で廃止しましたが、過去の私的エピソードの行と mp3 が残っている間は、この絞り込みが友人にそれらを見せない防壁です。私的エピソードの ID を直接指定しても 404 になります。
+公開ルートは `feed_kind = 'public'` の行だけを返します。私的配信は D-50 で廃止し、私的エピソードの行と mp3 も 2027-01 に本番から削除しましたが、この絞り込みは残します(削除前のバックアップを戻した場合などに、私的な行を友人へ見せないため)。`public` 以外のエピソードの ID を直接指定しても 404 になります。
 
 ---
 
@@ -262,7 +264,7 @@ PostgreSQL 10 テーブル。マイグレーションは `internal/infra/db.Migr
 | `sources` | 収集元。`kind` = `rss` / `youtube` / `podcast` / `newsletter`。**論理削除**(`articles` が FK 参照するため物理削除できない) |
 | `articles` | 収集した記事。URL で重複排除。`content` が NULL の間は文字起こし待ち |
 | `summaries` | 記事の要約。`provider` に採用した LLM を記録(縮退の事後観測用) |
-| `episodes` | 生成した番組。`feed_kind` は常に `public` を書く(過去の `private` 行と区別するために残している、D-50) |
+| `episodes` | 生成した番組。`feed_kind` は常に `public` を書く(`private` の行は 2027-01 に削除済み。列と公開側の絞り込みは残している、D-50) |
 | `segments` | 番組内のセグメント(intro / news / outro)。記事が放送済みかどうかの判定にも使う |
 | `jobs` | プロセス間連携のジョブキュー |
 | `feed_tokens` | 友人向け配信トークン。**平文は保存せず SHA-256 のみ** |
@@ -270,7 +272,7 @@ PostgreSQL 10 テーブル。マイグレーションは `internal/infra/db.Migr
 | `subscribers` | 友人(配信先) |
 | `viewers` | ダッシュボード閲覧アカウント(読み取り専用ロール、D-27) |
 
-書籍・学習ループの4テーブル(`books` / `book_chunks` / `learning_items` / `review_logs`)と vector 拡張は D-50 で作成をやめました。D-50 より前から動いている DB には残っている場合がありますが、`MigrateUp` は触れません(起動しただけでデータが消えないよう、DROP は手動で行う)。DB イメージは、退避データの復元に要るため pgvector 版のまま維持しています。
+書籍・学習ループの4テーブル(`books` / `book_chunks` / `learning_items` / `review_logs`)と vector 拡張は D-50 で廃止し、2027-01 に本番 DB からも削除しました。`MigrateUp` はこれらを作らず、古いバックアップを戻した DB に存在していても触れません(起動しただけでデータが消えないよう、DROP は手動で行う)。DB イメージは、差し替えるリスクに見合う利点が無いため pgvector 版のまま維持しています。
 
 ---
 
@@ -304,6 +306,7 @@ radio(Mac) ──INSERT──→ [ jobs ] ←──ClaimNext── worker(Pi)
 |---|---|
 | 管理 API | JWT(HS256)を HttpOnly Cookie で保持。管理者は環境変数 + bcrypt ハッシュの単一アカウント(DB レコードを持たない、C-7) |
 | ダッシュボード閲覧者 | `viewers` テーブルの読み取り専用ロール。リクエスト毎に DB を再検証し、許可リスト(`GET /sources` / `GET /auth/me`)のみ通す(D-27) |
+| 認証不要の経路 | `/auth/token` `/auth/logout` `/health` `/ready` `/live` `/swagger/` のみ(`handler/http/auth` の `PublicEndpoints`)。フィード配信とこれら以外は、存在しないパスも含めて JWT が無ければ 401 を返す |
 | フィード配信 | URL 埋め込みの不透明トークン。`crypto/rand` 32 byte → base64url。**DB には SHA-256 ハッシュのみ保存**し平文は保持しない |
 
 トークン不一致・失効・購読停止はすべて **404 に統一**し、レスポンスからトークンの存在有無が漏れないようにしています。ログアウト(`POST /auth/logout`)は POST 限定で、`<img src>` による反射 GET での強制ログアウト(GET CSRF)を防いでいます。

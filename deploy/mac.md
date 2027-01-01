@@ -119,7 +119,13 @@ go build -o ~/pulse/bin/radio ./cmd/radio
 - `goenv rehash` は新しい版を入れた直後に shim を張り直すため
 - `go version` に `.go-version` と同じ版が出ること
 
-リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。
+リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。`deploy/scripts/` の変更は `git pull` では反映されないので、6章・10b章・ai.md 2章のスクリプトの `cp` もやり直す(launchd の再登録は不要)。
+
+配置済みの radio がどのコミットのものかは、次で確かめられる(`vcs.modified=false` なら未コミットの変更を含まない):
+
+```bash
+go version -m ~/pulse/bin/radio | grep vcs
+```
 
 **Go を上げた PR を取り込んだときは、ビルドの前にこの Mac の Go も上げる**(D-45)。radio のビルドはこのマシンの Go で行われるため、`.go-version` の版が goenv に未導入だと go コマンド自体が
 
@@ -202,6 +208,8 @@ Host <pi の MagicDNS 名>
 ~/pulse/bin/radio-run.sh -since 2026-07-01T00:00:00+09:00
 ```
 
+`-dry-run` にも影響はある: 失敗すれば本番と同じ `[pulse] radio FAILED` のメールが飛び(DB に届いていれば `notify_error` ジョブも積まれる)、新しい記事があれば Gemini / Groq の無料枠を使う。新しい記事が無いときは `no new summarized articles` で終わり、それも正常。
+
 成功したら Pi 側で確認: `EPISODES_DIR` に mp3 があり、公開フィード(購読中のポッドキャストアプリ、または `https://radio.catchup-feed.com/feeds/<token>/feed.xml`)にエピソードが載り、`NOTIFY_ERROR_EMAIL_TO` 宛に新着エピソードのメールが届く(`SMTP_ENABLED=true` のとき。D-29 で通知はメールへ一本化し、D-32 で友人向けメールは廃止した)。
 
 ## 9. launchd(04:30 実行)+ 自動ウェイク(U-10)
@@ -246,7 +254,7 @@ sed "s/CHANGEME/$(whoami)/g" deploy/launchd/com.pulse.backup.plist \
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pulse.backup.plist
 ```
 
-- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。**`--delete` を足さない** — 過去の私的版 mp3 の最終退避元を兼ねる(D-50)。Pi 側は D-4 により 45 日で消えるが、ミラーには残る。
+- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。**`--delete` を足さない** — Pi 側は D-4 により 45 日で消えるため、足すと古い mp3 がミラーからも消える。
 - 月次の実在確認(定常運用): `ls -lt ~/pulse/backups/db | head` で直近の dump があることを見るだけ(1分)。
 - Mac が閉じていた日はバックアップもスキップ(縮退)。Pi の DB は消えていないので翌晩の dump で追いつく。
 
@@ -296,17 +304,5 @@ sudo pmset repeat cancel
 
 `com.pulse.transcribe` は ai.md を入れている場合だけ。
 
-Open WebUI(書籍の壁打ち UI。D-50 で廃止し、導入手順も削除した)が残っている Mac だけ、次の2行を**両方**実行する。
-コンテナが既に無くて1行目が失敗しても、2行目(HTTPS 公開の解除)は必ず行う:
-
-```bash
-docker rm -f open-webui
-tailscale serve --https=443 off
-```
-
-**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。解除後に次で確かめ、
-Ollama の TCP 11434 だけが残っているのが正しい:
-
-```bash
-tailscale serve status
-```
+**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。設定は
+`tailscale serve status` で確認でき、Ollama の TCP 11434 だけがあるのが正しい。
