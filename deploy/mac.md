@@ -137,11 +137,20 @@ install -m 755 deploy/scripts/transcribe-run.sh ~/pulse/bin/
 ```bash
 cd <このリポジトリの checkout>
 JOB=com.pulse.radio
-launchctl bootout "gui/$(id -u)/${JOB:?}"
-sed "s/CHANGEME/$(whoami)/g" "deploy/launchd/${JOB:?}.plist" > ~/Library/LaunchAgents/"${JOB:?}.plist"
-launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/"${JOB:?}.plist"
-launchctl print "gui/$(id -u)/${JOB:?}" | head
+(
+  set -e
+  PLIST=~/Library/LaunchAgents/"${JOB:?}.plist"
+  sed "s/CHANGEME/$(whoami)/g" "deploy/launchd/$JOB.plist" > "$PLIST.new"
+  plutil -lint "$PLIST.new"
+  mv "$PLIST.new" "$PLIST"
+  launchctl bootout "gui/$(id -u)/$JOB" || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  launchctl print "gui/$(id -u)/$JOB" | head
+  echo "登録完了: $JOB"
+)
 ```
+
+「登録完了」が出なければ登録が外れている可能性があるので、原因を直して同じブロックを再実行する。
 
 **末尾の「停止・解除」と9章のブロックは流用しない** — 前者は全ジョブと自動ウェイク(`pmset`)まで解除し、後者は `launchctl kickstart` で本番の番組をその場で生成してしまう。
 
