@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -15,20 +14,14 @@ import (
 
 	"catchup-feed/internal/domain/entity"
 	pgRepo "catchup-feed/internal/infra/adapter/persistence/postgres"
+	"catchup-feed/internal/infra/db/dbtest"
 )
 
-// openTestDB connects to TEST_DATABASE_URL or skips the test.
+// openTestDB returns an empty database of the test's own, or skips the test
+// when TEST_DATABASE_URL is unset (under CI it fails instead).
 func openTestDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set; skipping real-postgres test")
-	}
-	conn, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.Ping())
-	return conn
+	return dbtest.Open(t)
 }
 
 // TestMigrateUp_RealPostgres runs the full migration twice against a real
@@ -36,19 +29,11 @@ func openTestDB(t *testing.T) *sql.DB {
 // set, e.g.:
 //
 //	docker run -d --rm -e POSTGRES_PASSWORD=test -e POSTGRES_USER=test \
-//	  -e POSTGRES_DB=pulse_test -p 55432:5432 pgvector/pgvector:pg18
+//	  -e POSTGRES_DB=pulse_test -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.5-pg18
 //	TEST_DATABASE_URL='postgres://test:test@localhost:55432/pulse_test?sslmode=disable' \
-//	  go test ./internal/infra/db/ -run RealPostgres -v
+//	  go test ./internal/infra/db/ ./internal/usecase/fetch/ -run RealPostgres -v
 func TestMigrateUp_RealPostgres(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set; skipping real-postgres migration test")
-	}
-
-	conn, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	defer func() { _ = conn.Close() }()
-	require.NoError(t, conn.Ping())
+	conn := openTestDB(t)
 
 	// Idempotency: the second run must be a no-op, not an error.
 	require.NoError(t, MigrateUp(conn), "first MigrateUp")
@@ -71,7 +56,7 @@ func TestMigrateUp_RealPostgres(t *testing.T) {
 	assert.Greater(t, seeded, 0, "seed sources inserted")
 
 	// Smoke the jobs claim query shape (C-4) against the real schema.
-	_, err = conn.Exec(`INSERT INTO jobs (kind) VALUES ('regenerate_feed')`)
+	_, err := conn.Exec(`INSERT INTO jobs (kind) VALUES ('regenerate_feed')`)
 	require.NoError(t, err)
 	var claimedKind string
 	err = conn.QueryRow(`

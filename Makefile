@@ -19,8 +19,10 @@
 # 限りプレースホルダを注入して補間を通す。併用する --no-deps で postgres も
 # 起動しないため、プレースホルダ値が実コンテナの動作に影響することはない。
 # 未設定時のみ補うので、シェルで export 済みの実値はそのまま使われる。
-# test 系は対象外: dev サービスは常に DATABASE_URL を設定し、TestOpen_* が
-# 実接続する(DATABASE_URL 未設定時のみ skip)ため、実 .env と postgres が必要。
+# test 系は対象外: --no-deps を付けず postgres も起動するので、実 .env が必要。
+# ただしテストはこの postgres に接続しない。DB を使うテストが見るのは
+# TEST_DATABASE_URL だけで、dev コンテナでは未設定のため skip される
+# (実行方法は README の「テスト」)。
 # 【注意】compose の変数解決は OS 環境変数 > .env の順なので、この
 # プレースホルダ(OS env として注入)は .env の実値より優先される。
 # DB を使うターゲットに COMPOSE_DEV を流用してはならない(実 DB に

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"catchup-feed/internal/infra/db/dbtest"
 )
 
 func TestDefaultConnectionConfig(t *testing.T) {
@@ -250,13 +252,13 @@ func TestConnectionConfig_Struct(t *testing.T) {
 
 /* ──────────────────────────────── 7. Open Function Integration Tests ──────────────────────────────── */
 
+// Open() reads DATABASE_URL. These tests replace it with TEST_DATABASE_URL,
+// so a DATABASE_URL left in the shell (production, for instance) is never
+// used.
+
 // TestOpen_SuccessfulConnection tests that Open() successfully connects to a valid database
 func TestOpen_SuccessfulConnection(t *testing.T) {
-	// Skip if DATABASE_URL is not set (CI/local environment without DB)
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set, skipping integration test")
-	}
+	t.Setenv("DATABASE_URL", dbtest.URL(t))
 
 	// Act
 	db := Open()
@@ -277,11 +279,7 @@ func TestOpen_SuccessfulConnection(t *testing.T) {
 
 // TestOpen_ConnectionPoolConfiguration tests that connection pool is configured correctly
 func TestOpen_ConnectionPoolConfiguration(t *testing.T) {
-	// Skip if DATABASE_URL is not set
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set, skipping integration test")
-	}
+	t.Setenv("DATABASE_URL", dbtest.URL(t))
 
 	// Arrange - Set custom pool configuration
 	_ = os.Setenv("DB_MAX_OPEN_CONNS", "50")
@@ -311,11 +309,7 @@ func TestOpen_ConnectionPoolConfiguration(t *testing.T) {
 
 // TestOpen_VerifyPingTimeout tests that Open() includes connection verification
 func TestOpen_VerifyPingTimeout(t *testing.T) {
-	// Skip if DATABASE_URL is not set
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set, skipping integration test")
-	}
+	t.Setenv("DATABASE_URL", dbtest.URL(t))
 
 	// Act
 	db := Open()
@@ -333,11 +327,7 @@ func TestOpen_VerifyPingTimeout(t *testing.T) {
 
 // TestOpen_WithDefaultConfiguration tests Open() with default configuration values
 func TestOpen_WithDefaultConfiguration(t *testing.T) {
-	// Skip if DATABASE_URL is not set
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set, skipping integration test")
-	}
+	t.Setenv("DATABASE_URL", dbtest.URL(t))
 
 	// Arrange - Clear custom configuration
 	_ = os.Unsetenv("DB_MAX_OPEN_CONNS")
@@ -363,11 +353,7 @@ func TestOpen_WithDefaultConfiguration(t *testing.T) {
 
 // TestOpen_MultipleConnections tests that multiple connections can be established
 func TestOpen_MultipleConnections(t *testing.T) {
-	// Skip if DATABASE_URL is not set
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set, skipping integration test")
-	}
+	t.Setenv("DATABASE_URL", dbtest.URL(t))
 
 	// Act - Open multiple connections
 	db1 := Open()
