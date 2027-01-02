@@ -2,7 +2,6 @@ package source
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"catchup-feed/internal/handler/http/pathutil"
@@ -25,6 +24,8 @@ type UpdateHandler struct{ Svc srcUC.Service }
 // @Failure      400 {object} respond.ErrorResponse "Bad request - invalid input"
 // @Failure      401 {object} respond.ErrorResponse "Authentication required - missing or invalid JWT token"
 // @Failure      404 {object} respond.ErrorResponse "Not found - source not found"
+// @Failure      409 {object} respond.ErrorResponse "Conflict - feed URL already registered"
+// @Failure      500 {object} respond.ErrorResponse "サーバーエラー"
 // @Router       /sources/{id} [put]
 func (h UpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	id, err := pathutil.ExtractID(r.URL.Path, "/sources/")
@@ -45,11 +46,7 @@ func (h UpdateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Active: req.Active,
 	})
 	if err != nil {
-		code := http.StatusBadRequest
-		if errors.Is(err, srcUC.ErrSourceNotFound) {
-			code = http.StatusNotFound
-		}
-		respond.SafeError(w, code, err)
+		respondSaveError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -3,6 +3,7 @@ package source_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -772,5 +773,39 @@ func TestService_Create_duplicateFeedURL(t *testing.T) {
 	})
 	if !errors.Is(err, srcUC.ErrDuplicateSource) {
 		t.Fatalf("Create() error = %v, want ErrDuplicateSource", err)
+	}
+}
+
+// updateErrRepo は Get を成功させ、Update だけを失敗させる。
+type updateErrRepo struct {
+	*stubRepo
+	updateErr error
+}
+
+func (r *updateErrRepo) Update(context.Context, *entity.Source) error { return r.updateErr }
+
+/* 12d. Update: repo のエラーの写像(包まれていても判定が外れない) */
+func TestService_Update_repoErrors(t *testing.T) {
+	dbErr := errors.New("connection refused")
+	tests := []struct {
+		name    string
+		repoErr error
+		want    error
+	}{
+		{"duplicate feed URL", fmt.Errorf("Update: %w", repository.ErrDuplicateFeedURL), srcUC.ErrDuplicateSource},
+		{"deleted after Get", fmt.Errorf("Update: %w", entity.ErrNotFound), srcUC.ErrSourceNotFound},
+		{"db failure", fmt.Errorf("Update: %w", dbErr), dbErr},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stub := newStub()
+			stub.data[1] = &entity.Source{ID: 1, Name: "a", FeedURL: "https://example.com/a", Category: "dev", Kind: "rss"}
+			svc := srcUC.Service{Repo: &updateErrRepo{stubRepo: stub, updateErr: tt.repoErr}}
+
+			err := svc.Update(context.Background(), srcUC.UpdateInput{ID: 1, Name: "b"})
+			if !errors.Is(err, tt.want) {
+				t.Fatalf("Update() error = %v, want %v", err, tt.want)
+			}
+		})
 	}
 }

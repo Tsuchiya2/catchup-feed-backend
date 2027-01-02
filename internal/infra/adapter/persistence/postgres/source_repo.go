@@ -3,8 +3,11 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"catchup-feed/internal/domain/entity"
 	"catchup-feed/internal/pkg/search"
@@ -192,6 +195,10 @@ RETURNING id, created_at`
 	return nil
 }
 
+// Update overwrites a live source. Moving feed_url onto another row's URL
+// violates the UNIQUE constraint — for soft-deleted rows too — and returns
+// repository.ErrDuplicateFeedURL. A missing or soft-deleted id returns
+// entity.ErrNotFound.
 func (repo *SourceRepo) Update(ctx context.Context, source *entity.Source) error {
 	if source.Lang == "" {
 		source.Lang = entity.DefaultSourceLang
@@ -213,11 +220,15 @@ WHERE id = $7
 		source.Name, source.FeedURL, source.Category,
 		source.Lang, source.Kind, source.Active, source.ID,
 	)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgUniqueViolation {
+		return fmt.Errorf("Update: %w", repository.ErrDuplicateFeedURL)
+	}
 	if err != nil {
 		return fmt.Errorf("Update: %w", err)
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("Update: no rows affected")
+		return fmt.Errorf("Update: no rows affected: %w", entity.ErrNotFound)
 	}
 	return nil
 }

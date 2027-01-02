@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -430,7 +431,37 @@ func TestSourceRepo_Update_NoRowsAffected(t *testing.T) {
 	err := repo.Update(context.Background(), &entity.Source{
 		ID: 99, Name: "n", FeedURL: "u", Category: "dev",
 	})
-	assert.Error(t, err)
+	assert.ErrorIs(t, err, entity.ErrNotFound)
+}
+
+// UNIQUE 違反だけが ErrDuplicateFeedURL になる。判定は SQLSTATE で行い、
+// ドライバの文言には依存しない。
+func TestSourceRepo_Update_DriverErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		err     error
+		wantDup bool
+	}{
+		{name: "unique violation", err: &pgconn.PgError{Code: "23505"}, wantDup: true},
+		{name: "other constraint", err: &pgconn.PgError{Code: "23514", Message: "already exists"}},
+		{name: "connection failure", err: errors.New("connection refused")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo, mock, closeFn := newSourceRepo(t)
+			defer closeFn()
+			mock.ExpectExec("UPDATE sources").WillReturnError(tt.err)
+
+			err := repo.Update(context.Background(), &entity.Source{
+				ID: 1, Name: "n", FeedURL: "https://u", Category: "dev",
+			})
+			require.Error(t, err)
+			assert.Equal(t, tt.wantDup, errors.Is(err, repository.ErrDuplicateFeedURL))
+			if !tt.wantDup {
+				assert.ErrorIs(t, err, tt.err)
+			}
+		})
+	}
 }
 
 // Delete is a soft delete: articles hold a NOT NULL FK to sources, so the
