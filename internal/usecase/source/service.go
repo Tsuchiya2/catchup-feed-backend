@@ -121,6 +121,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) error {
 // Empty string fields and nil Active field will not be updated.
 // Returns ErrSourceNotFound if the source does not exist.
 // Returns a ValidationError if any updated field is invalid.
+// Returns ErrDuplicateSource when the new feed URL belongs to another
+// source, live or soft-deleted (unlike Create, nothing is resurrected).
 func (s *Service) Update(ctx context.Context, in UpdateInput) error {
 	if in.ID <= 0 {
 		return &entity.ValidationError{Field: "id", Message: "must be positive"}
@@ -161,6 +163,13 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) error {
 	}
 
 	if err := s.Repo.Update(ctx, src); err != nil {
+		switch {
+		case errors.Is(err, repository.ErrDuplicateFeedURL):
+			return ErrDuplicateSource
+		case errors.Is(err, entity.ErrNotFound):
+			// Get の後に別リクエストで削除された場合。
+			return ErrSourceNotFound
+		}
 		return fmt.Errorf("update source: %w", err)
 	}
 	return nil

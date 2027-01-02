@@ -22,6 +22,8 @@ type CreateHandler struct{ Svc srcUC.Service }
 // @Success      201 "Created"
 // @Failure      400 {object} respond.ErrorResponse "Bad request - invalid input"
 // @Failure      401 {object} respond.ErrorResponse "Authentication required - missing or invalid JWT token"
+// @Failure      409 {object} respond.ErrorResponse "Conflict - feed URL already registered"
+// @Failure      500 {object} respond.ErrorResponse "サーバーエラー"
 // @Router       /sources [post]
 func (h CreateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req CreateRequest
@@ -39,7 +41,7 @@ func (h CreateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		Category: req.Category, Lang: req.Lang, Kind: req.Kind,
 	})
 	if err != nil {
-		respond.SafeError(w, http.StatusBadRequest, err)
+		respondSaveError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusCreated)
