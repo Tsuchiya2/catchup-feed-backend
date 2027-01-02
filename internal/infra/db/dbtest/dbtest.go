@@ -24,8 +24,10 @@ import (
 
 const envName = "TEST_DATABASE_URL"
 
-// The messages never include the connection string or parts of it: the
-// repository is public, and so are its CI logs.
+// These three errors, returned when the target is rejected, never include any
+// part of the connection string: the repository is public, and so are its CI
+// logs. This does not cover a connection that fails after the check passed;
+// that error comes from pgx and names the host, user and database.
 var (
 	errParse  = errors.New(envName + " を解釈できません(内容は表示しません)")
 	errHost   = errors.New(envName + " の接続先がループバック(localhost / 127.0.0.1 / ::1)ではありません。統合テストは使い捨ての PostgreSQL でだけ実行できます")
