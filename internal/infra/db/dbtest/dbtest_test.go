@@ -18,21 +18,21 @@ func TestParse(t *testing.T) {
 		pgHost string
 		want   error
 	}{
-		{name: "localhost", dsn: "postgres://u:s3cret@localhost:55432/pulse_test?sslmode=disable"},
-		{name: "IPv4 loopback", dsn: "postgres://u:s3cret@127.0.0.1/pulse_test"},
-		{name: "IPv6 loopback", dsn: "postgres://u:s3cret@[::1]:5432/pulse_test"},
-		{name: "keyword form", dsn: "host=localhost user=u password=s3cret dbname=pulse_test"},
-		{name: "remote host", dsn: "postgres://u:s3cret@db.invalid/pulse_test", want: errHost},
-		{name: "private address", dsn: "postgres://u:s3cret@192.0.2.1/pulse_test", want: errHost},
-		{name: "localhost as a prefix only", dsn: "postgres://u:s3cret@localhost.db.invalid/pulse_test", want: errHost},
-		{name: "remote host among several", dsn: "postgres://u:s3cret@localhost,db.invalid/pulse_test", want: errHost},
-		{name: "host overridden by the query", dsn: "postgres://u:s3cret@localhost/pulse_test?host=db.invalid", want: errHost},
+		{name: "localhost", dsn: "postgres://u@localhost:55432/pulse_test?sslmode=disable"},
+		{name: "IPv4 loopback", dsn: "postgres://u@127.0.0.1/pulse_test"},
+		{name: "IPv6 loopback", dsn: "postgres://u@[::1]:5432/pulse_test"},
+		{name: "keyword form", dsn: "host=localhost user=u dbname=pulse_test"},
+		{name: "remote host", dsn: "postgres://u@db.invalid/pulse_test", want: errHost},
+		{name: "private address", dsn: "postgres://u@192.0.2.1/pulse_test", want: errHost},
+		{name: "localhost as a prefix only", dsn: "postgres://u@localhost.db.invalid/pulse_test", want: errHost},
+		{name: "remote host among several", dsn: "postgres://u@localhost,db.invalid/pulse_test", want: errHost},
+		{name: "host overridden by the query", dsn: "postgres://u@localhost/pulse_test?host=db.invalid", want: errHost},
 		{name: "host from PGHOST", dsn: "postgres:///pulse_test?user=u", pgHost: "db.invalid", want: errHost},
 		{name: "unix socket", dsn: "host=/var/run/postgresql user=u dbname=pulse_test", want: errHost},
-		{name: "production name through a port forward", dsn: "postgres://u:s3cret@localhost:5433/catchup-feed", want: errDBName},
-		{name: "no database name", dsn: "postgres://u_test:s3cret@localhost", want: errDBName},
-		{name: "database overridden by the query", dsn: "postgres://u:s3cret@localhost/pulse_test?dbname=catchup-feed", want: errDBName},
-		{name: "unparsable", dsn: "postgres://u:s3cret@db.invalid:port/pulse_test", want: errParse},
+		{name: "production name through a port forward", dsn: "postgres://u@localhost:5433/catchup-feed", want: errDBName},
+		{name: "no database name", dsn: "postgres://u_test@localhost", want: errDBName},
+		{name: "database overridden by the query", dsn: "postgres://u@localhost/pulse_test?dbname=catchup-feed", want: errDBName},
+		{name: "unparsable", dsn: "postgres://u@db.invalid:port/pulse_test", want: errParse},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestParse(t *testing.T) {
 				return
 			}
 			require.ErrorIs(t, err, tt.want)
-			assert.NotContains(t, err.Error(), "s3cret")
+			assert.NotContains(t, err.Error(), tt.dsn)
 			assert.NotContains(t, err.Error(), "db.invalid")
 		})
 	}
