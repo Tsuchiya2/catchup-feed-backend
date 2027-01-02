@@ -180,7 +180,7 @@ Mac の夜間バッチ(launchd 起動)。`internal/radio.Pipeline` に必要な�
 | `summarizer/` | 1,370 | 要約 LLM。`chain.go` がフォールバック連鎖(Gemini → Groq → Ollama)、`gemini.go` `groq.go` `ollama.go` `gemini_video.go` が各プロバイダ、`noop.go` はキー未設定時 |
 | `fetcher/` | 668 | HTTP 取得。`readability.go`(本文抽出)、`url_validation.go`(ホップごとの SSRF 検証)、`config.go`(サイズ・リダイレクト上限)、`useragent.go` |
 | `worker/` | 424 | ワーカーの設定とヘルスチェック |
-| `db/` | 307 | 接続(`open.go`)と冪等マイグレーション(`migrate.go`)。`seeds/sources.sql` に初期収集元 |
+| `db/` | 307 | 接続(`open.go`)と冪等マイグレーション(`migrate.go`)。`seeds/sources.sql` に初期収集元。`dbtest/` は統合テスト専用の接続ヘルパー(接続先の検査とテストごとの専用 DB) |
 | `scraper/` | 91 | gofeed による RSS / Atom パース |
 
 ### 4.6 用途別パッケージ
@@ -292,7 +292,7 @@ gosec のステップだけは**タグではなくコミット SHA**(`securego/g
 | 対象 | 規約 |
 |---|---|
 | テストファイル | 対象と同じディレクトリに `*_test.go`。table-driven + testify |
-| DB を使うテスト | `*_integration_test.go` として `internal/infra/db/` に配置 |
+| DB を使うテスト | 接続は必ず `internal/infra/db/dbtest` の `Open` / `URL` から得る(自前で環境変数を読まない・`t.Skip` しない)。`internal/infra/db/` では `*_integration_test.go` に置く。実行方法は README の「テスト」 |
 | 外部ネットワークを使うテスト | `//go:build integration` タグを付与 |
 | ハンドラのルート登録 | 各パッケージの `register.go` に `Register(mux, service, ...)` を実装し、`cmd/server` はそれを呼ぶだけ |
 | DTO | ハンドラパッケージの `dto.go` に集約 |

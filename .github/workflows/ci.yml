@@ -77,7 +77,10 @@ jobs:
 
       - name: Run tests
         env:
-          DATABASE_URL: postgresql://catchup_test:test_password@localhost:5432/catchup_test?sslmode=disable
+          # 接続先は上の services で起動する使い捨ての PostgreSQL だけ。統合テスト
+          # はこの変数だけを見る。未設定のときや、接続先がループバックかつ
+          # *_test という名前の DB でないときは失敗する(internal/infra/db/dbtest)。
+          TEST_DATABASE_URL: postgresql://catchup_test:test_password@localhost:5432/catchup_test?sslmode=disable
           JWT_SECRET: test_secret_at_least_32_characters_long
         run: |
           go test -v -race -coverprofile=coverage.out -covermode=atomic ./...

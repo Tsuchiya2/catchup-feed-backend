@@ -2,26 +2,23 @@ package fetch_test
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"catchup-feed/internal/domain/entity"
 	pgRepo "catchup-feed/internal/infra/adapter/persistence/postgres"
 	"catchup-feed/internal/infra/db"
+	"catchup-feed/internal/infra/db/dbtest"
 	fetchUC "catchup-feed/internal/usecase/fetch"
 )
 
 // recordingSummarizer records which contents it was asked to summarize, so
-// assertions can prove an article was (or was not) re-summarized even when
-// the shared test database contains rows from other runs.
+// assertions can prove an article was (or was not) re-summarized.
 type recordingSummarizer struct {
 	mu     sync.Mutex
 	seen   []string
@@ -59,21 +56,13 @@ func (s *recordingSummarizer) sawContent(text string) bool {
 // transcribe path) is summarized by the next sweep cycle; content-NULL
 // articles and already-summarized articles are never candidates; a
 // summarization failure leaves the article in place for the following
-// cycle. Skipped unless TEST_DATABASE_URL is set (same convention as
-// internal/infra/db).
+// cycle. Needs TEST_DATABASE_URL (see internal/infra/db/dbtest).
 func TestSweepUnsummarized_RealPostgres(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set; skipping real-postgres sweep test")
-	}
-	conn, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.Ping())
+	conn := dbtest.Open(t)
 	require.NoError(t, db.MigrateUp(conn))
 
 	ctx := context.Background()
-	run := time.Now().UnixNano() // unique URLs: the DB may be shared across runs
+	run := time.Now().UnixNano()
 
 	// One podcast source and three articles in the three §5.2b states.
 	var sourceID int64
@@ -102,7 +91,7 @@ VALUES ($1, $2, $3, $4) RETURNING id`,
 	summarizedID := insertArticle("summarized", summarizedContent)    // summary 済み → 対象外
 	failingID := insertArticle("failing", failingContent)             // 要約失敗 → 次サイクルへ残る
 
-	_, err = conn.ExecContext(ctx, `
+	_, err := conn.ExecContext(ctx, `
 INSERT INTO summaries (article_id, body, provider) VALUES ($1, 'existing body', 'groq')`,
 		summarizedID)
 	require.NoError(t, err)
@@ -183,14 +172,7 @@ INSERT INTO summaries (article_id, body, provider) VALUES ($1, 'existing body', 
 // The marker is inserted through the exact repository call the newsletter
 // path makes (ArticleRepo.Create with Content "" → nullString → NULL).
 func TestNewsletterIssueMarker_RealPostgres(t *testing.T) {
-	dsn := os.Getenv("TEST_DATABASE_URL")
-	if dsn == "" {
-		t.Skip("TEST_DATABASE_URL not set; skipping real-postgres newsletter marker test")
-	}
-	conn, err := sql.Open("pgx", dsn)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = conn.Close() })
-	require.NoError(t, conn.Ping())
+	conn := dbtest.Open(t)
 	require.NoError(t, db.MigrateUp(conn))
 
 	ctx := context.Background()
@@ -235,7 +217,7 @@ VALUES ($1, $2, 'dev', 'newsletter') RETURNING id`,
 		fetchUC.ContentFetchConfig{Parallelism: 1, Threshold: 1500},
 	)
 	svc.SummaryRepo = summaryRepo
-	_, err = svc.SweepUnsummarized(ctx)
+	_, err := svc.SweepUnsummarized(ctx)
 	require.NoError(t, err)
 
 	markerSum, err := summaryRepo.GetByArticleID(ctx, marker.ID)

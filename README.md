@@ -315,6 +315,17 @@ make test-coverage # カバレッジ HTML 生成
 
 テストは table-driven + testify。フィードのトークン検証(失効・不正トークン)と Range 配信(境界)には専用のテストがあります。
 
+PostgreSQL に実際に接続する統合テスト(`*_RealPostgres` と `TestOpen_*`)は、`TEST_DATABASE_URL` が未設定なら skip されます(`make test` でも skip)。動かすには使い捨てのコンテナを立て、ホストの Go で実行します。
+
+```bash
+docker run -d --rm --name pulse-test-db -e POSTGRES_USER=test -e POSTGRES_PASSWORD=test \
+  -e POSTGRES_DB=pulse_test -p 127.0.0.1:55432:5432 pgvector/pgvector:0.8.5-pg18
+TEST_DATABASE_URL='postgres://test:test@localhost:55432/pulse_test?sslmode=disable' go test -race ./...
+docker stop pulse-test-db
+```
+
+テストはスキーマを作りデータを書き換えるため、**運用中の DB には向けられません**。接続先がループバック(`localhost` / `127.0.0.1` / `::1`)でない場合と、DB 名が `_test` で終わらない場合は、接続前に失敗します。データを書き換えるテストは専用のデータベースを作って終了時に消すので、並行実行しても干渉しません。CI では Test ジョブ内の PostgreSQL で毎回実行し、`TEST_DATABASE_URL` が無ければ skip せず失敗します。
+
 ---
 
 ## ドキュメント
