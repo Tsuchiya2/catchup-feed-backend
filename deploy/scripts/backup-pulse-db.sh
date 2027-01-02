@@ -13,8 +13,8 @@
 #      ※ radio はテンポラリディレクトリで生成して転送後に消すため、
 #        生成元は Mac に残らない。§8 の「実質二重化」はこのミラーが担う。
 #      Pi 側は D-4 で 45 日より古い mp3 が消えるが、ミラーには残る。
-#      --delete は付けないこと: 過去の私的版 mp3(*-private.mp3)は Pi から
-#      いずれ消え、このミラーが最終退避の元になる(D-50)。
+#      --delete は付けないこと: 付けると Pi で消えた古い mp3 が
+#      ミラーからも消え、どこにも残らなくなる。
 #
 # 失敗してもリトライしない(縮退許容)。実在確認は月次の定常運用タスク。
 #
@@ -79,8 +79,7 @@ if [ -n "${PULSE_PI_EPISODES_DIR:-}" ]; then
     if rsync -a -e "ssh ${SSH_OPTS[*]}" \
         "$PULSE_PI_SSH:$PULSE_PI_EPISODES_DIR/" "$BACKUP_DIR/episodes/"; then
         # ログ表示用の件数カウント。mp3 名は internal/radio/pipeline.go の
-        # episodeNaming() が生成する `YYYY-MM-DD[-revN].mp3` と、過去の私的版
-        # (`-private.mp3`。D-50 で廃止、ファイルは残っている)だけで、
+        # episodeNaming() が生成する `YYYY-MM-DD[-revN].mp3` だけで、
         # 改行を含む名前が入る経路がないため ls の行数で正しく数えられる。
         # shellcheck disable=SC2012
         log "episodes mirror OK ($(ls "$BACKUP_DIR/episodes" | wc -l | tr -d ' ') files)"

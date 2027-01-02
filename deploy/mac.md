@@ -119,7 +119,46 @@ go build -o ~/pulse/bin/radio ./cmd/radio
 - `goenv rehash` は新しい版を入れた直後に shim を張り直すため
 - `go version` に `.go-version` と同じ版が出ること
 
-リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。
+リポジトリ更新時は `go build` だけでビルドし直せばよい(`.go-version` が変わったときだけ上の `goenv install` が要る)。`deploy/scripts/` の変更は `git pull` では反映されないので、次で配置し直す(夜間バッチが動く 03:00〜06:00 は避ける)。**6章のブロックは流用しない** — `~/pulse/.env` を雛形で上書きする行が入っている:
+
+```bash
+cd <このリポジトリの checkout>
+install -m 755 deploy/scripts/{radio-run,backup-pulse-db,alert-mail,morning-check}.sh ~/pulse/bin/
+```
+
+文字起こし worker(ai.md)を導入済みなら、これも:
+
+```bash
+install -m 755 deploy/scripts/transcribe-run.sh ~/pulse/bin/
+```
+
+スクリプトだけの更新なら launchd の再登録は不要。`deploy/launchd/` の plist が変わったときだけ、変わったジョブを1つずつ登録し直す(これも 03:00〜06:00 は避ける)。`JOB` は変わった plist の名前(`.plist` を除く)に書き換える。`com.pulse.radio` / `com.pulse.backup` / `com.pulse.morningcheck` / `com.pulse.transcribe` のどれも手順は同じ:
+
+```bash
+cd <このリポジトリの checkout>
+JOB=com.pulse.radio
+(
+  set -e
+  PLIST=~/Library/LaunchAgents/"${JOB:?}.plist"
+  sed "s/CHANGEME/$(whoami)/g" "deploy/launchd/$JOB.plist" > "$PLIST.new"
+  plutil -lint "$PLIST.new"
+  mv "$PLIST.new" "$PLIST"
+  launchctl bootout "gui/$(id -u)/$JOB" || true
+  launchctl bootstrap "gui/$(id -u)" "$PLIST"
+  launchctl print "gui/$(id -u)/$JOB" | head
+  echo "登録完了: $JOB"
+)
+```
+
+「登録完了」が出なければ登録が外れている可能性があるので、原因を直して同じブロックを再実行する。
+
+**末尾の「停止・解除」と9章のブロックは流用しない** — 前者は全ジョブと自動ウェイク(`pmset`)まで解除し、後者は `launchctl kickstart` で本番の番組をその場で生成してしまう。
+
+配置済みの radio がどのコミットのものかは、次で確かめられる(`vcs.modified=false` なら未コミットの変更を含まない):
+
+```bash
+go version -m ~/pulse/bin/radio | grep vcs
+```
 
 **Go を上げた PR を取り込んだときは、ビルドの前にこの Mac の Go も上げる**(D-45)。radio のビルドはこのマシンの Go で行われるため、`.go-version` の版が goenv に未導入だと go コマンド自体が
 
@@ -202,6 +241,13 @@ Host <pi の MagicDNS 名>
 ~/pulse/bin/radio-run.sh -since 2026-07-01T00:00:00+09:00
 ```
 
+`-dry-run` にも次の影響はある。新しい記事が無いときは `no new summarized articles` で終わり、それも正常。
+
+- 失敗すると、SMTP を設定済みなら本番と同じ `[pulse] radio FAILED` のメールが飛ぶ。DB に届いていれば `notify_error` ジョブも積まれ、Pi の worker からも通知が来る
+- 新しい記事があれば、台本生成に Gemini / Groq の無料枠を使う
+- VOICEVOX が止まっていれば起動し、終了後に止める(もともと動いていたものは止めない)
+- Ollama が動いていれば、ウォームしたモデルがしばらく(既定で最大40分)メモリに載る
+
 成功したら Pi 側で確認: `EPISODES_DIR` に mp3 があり、公開フィード(購読中のポッドキャストアプリ、または `https://radio.catchup-feed.com/feeds/<token>/feed.xml`)にエピソードが載り、`NOTIFY_ERROR_EMAIL_TO` 宛に新着エピソードのメールが届く(`SMTP_ENABLED=true` のとき。D-29 で通知はメールへ一本化し、D-32 で友人向けメールは廃止した)。
 
 ## 9. launchd(04:30 実行)+ 自動ウェイク(U-10)
@@ -246,7 +292,7 @@ sed "s/CHANGEME/$(whoami)/g" deploy/launchd/com.pulse.backup.plist \
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.pulse.backup.plist
 ```
 
-- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。**`--delete` を足さない** — 過去の私的版 mp3 の最終退避元を兼ねる(D-50)。Pi 側は D-4 により 45 日で消えるが、ミラーには残る。
+- dump 保持は 30 日(`PULSE_BACKUP_RETENTION_DAYS`)。episodes ミラーは `--delete` なしで蓄積(約 2.2GB/年)。**`--delete` を足さない** — Pi 側は D-4 により 45 日で消えるため、足すと古い mp3 がミラーからも消える。
 - 月次の実在確認(定常運用): `ls -lt ~/pulse/backups/db | head` で直近の dump があることを見るだけ(1分)。
 - Mac が閉じていた日はバックアップもスキップ(縮退)。Pi の DB は消えていないので翌晩の dump で追いつく。
 
@@ -296,17 +342,5 @@ sudo pmset repeat cancel
 
 `com.pulse.transcribe` は ai.md を入れている場合だけ。
 
-Open WebUI(書籍の壁打ち UI。D-50 で廃止し、導入手順も削除した)が残っている Mac だけ、次の2行を**両方**実行する。
-コンテナが既に無くて1行目が失敗しても、2行目(HTTPS 公開の解除)は必ず行う:
-
-```bash
-docker rm -f open-webui
-tailscale serve --https=443 off
-```
-
-**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。解除後に次で確かめ、
-Ollama の TCP 11434 だけが残っているのが正しい:
-
-```bash
-tailscale serve status
-```
+**`tailscale serve` の `reset` は使わない** — 3章の Ollama の TCP フォワードまで消える。設定は
+`tailscale serve status` で確認でき、Ollama の TCP 11434 だけがあるのが正しい。

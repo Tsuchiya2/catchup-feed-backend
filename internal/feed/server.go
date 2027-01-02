@@ -169,8 +169,8 @@ func (s *Server) handlePublicEpisode(w http.ResponseWriter, r *http.Request) {
 	}
 	// The public route serves public episodes only; a 'private' row is
 	// indistinguishable from a missing one (§4 設計メモ). 私的配信は D-50 で
-	// 廃止したが、過去の私的エピソードの行と mp3 が残っている間は、この判定と
-	// handlePublicFeed の ListByKind(public) だけがそれを友人に見せない防壁。
+	// 廃止し、本番の私的な行と mp3 も削除済みだが、feed_kind 列とこの判定、
+	// handlePublicFeed の ListByKind(public) は残す決定なので外さないこと。
 	if episode.FeedKind != entity.FeedKindPublic {
 		http.NotFound(w, r)
 		return

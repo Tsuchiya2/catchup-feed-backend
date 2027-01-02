@@ -237,14 +237,14 @@ func TestSchema_MatchesDesignDoc(t *testing.T) {
 }
 
 // TestSegmentsKind_NoCheckConstraint pins segments.kind as a bare text
-// column: 過去の私的エピソードの行には、廃止した 'quiz' / 'review' /
-// 'book_review' が残っている(D-50)。(実 DB にその行を入れて読めることは
-// legacy_private_data_integration_test.go が確かめる。)
+// column: 廃止した 'quiz' / 'review' / 'book_review' の行は本番から削除済み
+// (D-50)だが、それらを含むバックアップを戻せるよう CHECK は付けない。(実 DB に
+// その行を入れて読めることは legacy_private_data_integration_test.go が確かめる。)
 func TestSegmentsKind_NoCheckConstraint(t *testing.T) {
 	for _, stmt := range createTableStatements {
 		if strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS segments ") {
 			assert.NotContains(t, stmt, "CHECK",
-				"segments must stay CHECK-free: rows with retired kinds remain (D-50)")
+				"segments must stay CHECK-free: backups may hold rows with retired kinds (D-50)")
 			return
 		}
 	}

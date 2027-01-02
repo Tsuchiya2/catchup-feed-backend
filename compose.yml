@@ -39,8 +39,8 @@ services:
     # メジャーを跨ぐと移行が必要になる。メジャーを上げるときは必ず
     # ボリューム移行手順(pg_dump/restore 等)の文書化とセットで行うこと。
     # vector 拡張は D-50 で使わなくなったが、イメージは pgvector 版のまま維持する。
-    # 退避データ(拡張を含む dump)の復元に要り、本番 DB のイメージを差し替える
-    # リスクに見合う利点も無いため。素の postgres イメージへ替えないこと。
+    # 本番 DB のイメージを差し替えるリスクに見合う利点が無く、拡張を含む
+    # 2027-01-01 以前の dump の復元にも要るため。素の postgres イメージへ替えないこと。
     image: pgvector/pgvector:0.8.5-pg18
     container_name: catchup-feed-postgres
     restart: unless-stopped

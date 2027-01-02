@@ -17,10 +17,10 @@
 #   radio.catchup-feed.com → pulse server の「公開リスナー」(127.0.0.1:8090)。
 #   このリスナーが提供するのは
 #     - GET  /feeds/{token}/feed.xml, /feeds/{token}/episodes/{id}.mp3(トークン認証)
-#     - POST /auth/token(ダッシュボードログイン)
+#     - POST /auth/token, /auth/logout(ダッシュボードのログイン・ログアウト)
 #     - /sources /articles /subscribers /tokens /access-logs /viewers(JWT 必須の管理 API)
-#   のみ(ほかに /health などの生存確認と /swagger/)。フィードは公開版1本だけで、
-#   過去の私的エピソードの行が DB に残っていても、このルートからは 404 になる(D-50)。
+#   のみ(ほかに認証不要の /health /ready /live と /swagger/)。フィードは公開版1本だけで、
+#   server は feed_kind = 'public' 以外のエピソードに 404 を返す(D-50)。
 
 tunnel: <既存トンネルの UUID をそのまま>
 credentials-file: <既存の credentials ファイルパスをそのまま>

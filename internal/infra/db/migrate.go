@@ -169,9 +169,10 @@ var createIndexStatements = []string{
 // MigrateUp applies the pulse schema (Phase 1 §4 + the later additions noted
 // above). It is idempotent and safe to run at every process startup.
 //
-// 書籍・学習ループの4テーブルと vector 拡張は D-50 で作成をやめた。既存 DB に
-// 残っているものには触れない: 起動しただけでデータが消えないよう、DROP は
-// ここに書かず、退避と承認を経て手動で実行する。
+// 書籍・学習ループの4テーブルと vector 拡張は D-50 で廃止し、本番からも手動で
+// 削除済み。ここでは作らない(作れば再起動で復活する)。古いバックアップを
+// 戻した DB に存在していても触れない: 起動しただけでデータが消えないよう、
+// DROP はここに書かない。
 func MigrateUp(db *sql.DB) error {
 	for _, stmt := range createTableStatements {
 		if _, err := db.Exec(stmt); err != nil {
